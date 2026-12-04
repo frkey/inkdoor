@@ -50,7 +50,13 @@ As mensagens do Kindle não têm acento: a fonte de tela do aparelho não tem es
   registra o estado de energia em `inkdoor/log.txt` quando ele muda e uma vez por hora, em linhas
   como `power: state=active prevent=1 battery=100 charging=1`. A última delas mostra quando ele
   parou. Bateria caindo com `charging=0` quer dizer que o carregador não está alimentando o
-  Kindle: confira o cabo e o carregador.
+  Kindle: confira o cabo e o carregador. A partir dos scripts do Kindle 1.3.2, o painel também
+  acorda o Kindle quando ele começa a entrar em descanso e registra cada evento de descanso no log
+  na mesma hora, em linhas como `power event: goingToScreenSaver 2` (2 é o botão liga/desliga, 3 o
+  tempo sem uso, 4 uma capa magnética), seguidas de
+  `power: pressed the power button (exit 0), state=active`. Se um log escrito pela 1.3.2
+  termina sem nenhuma linha dessas, o Kindle parou sem entrar em descanso; depois de reiniciar, o
+  painel ainda precisa do **inkdoor - start display**.
 - **Voltar ao Kindle normal**: reinicie o aparelho (segure o botão liga/desliga). O painel não
   volta sozinho.
 

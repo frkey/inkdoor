@@ -9,6 +9,14 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A Kindle that starts to fall asleep under the display is woken back up on its own, instead of
+  freezing the door on an old status until a restart. `inkdoor/log.txt` also records each sleep
+  event the moment it happens (and why: the power button, the idle timer or a magnetic cover), so a
+  door that still freezes shows whether the Kindle went to sleep or stopped. Needs the Kindle
+  scripts 1.3.2. ([#158](https://github.com/frkey/inkdoor/issues/158))
+
 ## [1.3.6] - 2026-11-23
 
 A Kindle fix: the display keeps the Kindle awake and logs its power state. Nothing changes

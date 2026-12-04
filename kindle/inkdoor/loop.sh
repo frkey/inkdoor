@@ -10,6 +10,7 @@ sleep 2
 stop lab126_gui >/dev/null 2>&1 || /etc/init.d/framework stop >/dev/null 2>&1
 sleep 3
 eips -c
+power_watch_start           # logs powerd's sleep events and wakes the Kindle back up
 
 count=0
 failures=0

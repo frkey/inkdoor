@@ -48,7 +48,12 @@ The door never says **Free** without knowing: whenever it cannot tell, it says *
   `inkdoor/log.txt` when it changes and once an hour, in lines like
   `power: state=active prevent=1 battery=100 charging=1`. The last of them shows when it stopped.
   A battery that keeps dropping while `charging=0` means the charger is not powering the Kindle:
-  check the cable and the charger.
+  check the cable and the charger. From the Kindle scripts 1.3.2, the display also wakes the Kindle
+  back up when it starts to sleep, and writes each sleep event to the log right away, in lines like
+  `power event: goingToScreenSaver 2` (2 is the power button, 3 the idle timer, 4 a magnetic cover)
+  followed by `power: pressed the power button (exit 0), state=active`. If a log written by 1.3.2
+  ends with no such line, the Kindle stopped without going to sleep; after a restart the display
+  still needs **inkdoor - start display**.
 - **Back to the normal Kindle**: restart it (hold the power button). The display does not start
   again on its own.
 

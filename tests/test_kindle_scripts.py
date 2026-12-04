@@ -1,7 +1,9 @@
 """The Kindle's shell helpers (kindle/inkdoor/common.sh), run with sh on this computer."""
 import os
 import shutil
+import signal
 import subprocess
+import time
 
 import pytest
 
@@ -265,6 +267,8 @@ POWERD_SET = """#!/bin/sh
 [ -e "{root}/fail-set" ] && exit 1
 echo "$*" >> "{root}/calls"
 [ "$2" = preventScreenSaver ] && echo "$3" > "{root}/powerd/preventScreenSaver"
+# a press brings powerd back to active, unless the test says powerd ignores it
+[ "$3" = powerButton ] && [ ! -e "{root}/press-ignored" ] && echo active > "{root}/powerd/state"
 exit 0
 """
 # date +%s reads tmp_path/now, so the hourly line can be tested; other formats are the real date's
@@ -373,3 +377,203 @@ def test_the_loop_keeps_the_kindle_awake_on_every_pass():
     assert lines[end - 1] == 'sleep "$pause"'
     assert lines[end - 2].startswith("keep_awake")
     assert lines[end - 3] == "fi"
+
+
+def test_the_loop_starts_the_power_watch_once_the_framework_is_stopped():
+    with open(os.path.join(FOLDER, "loop.sh")) as f:
+        lines = [line.strip() for line in f]
+    start = next(i for i, line in enumerate(lines) if line.startswith("power_watch_start"))
+    stop = next(i for i, line in enumerate(lines) if line.startswith("stop lab126_gui"))
+    assert stop < start < lines.index("while true; do")
+
+
+# --- powerd's sleep events: power_watch -------------------------------------------------------
+
+LIPC_WAIT = """#!/bin/sh
+echo "$*" >> "{root}/waits"
+[ -f "{root}/events" ] && cat "{root}/events"
+# a blocking stand-in records its PID (it stays the same process) so the fixture can stop it
+[ -f "{root}/block" ] && echo $$ >> "{root}/blocking" && exec "{sleep}" 30
+exit 0
+"""
+FAKE_EIPS = """#!/bin/sh
+echo "$*" >> "{root}/eips"
+"""
+FAKE_SYNC = """#!/bin/sh
+wc -l < "{root}/inkdoor/log.txt" >> "{root}/syncs"
+"""
+
+
+@pytest.fixture
+def watch(tmp_path, powerd):
+    """powerd plus a stand-in lipc-wait-event that prints tmp_path/events, eips and sync."""
+    for name, body in (("lipc-wait-event", LIPC_WAIT), ("eips", FAKE_EIPS), ("sync", FAKE_SYNC)):
+        (powerd / name).write_text(body.format(root=tmp_path, sleep=shutil.which("sleep")))
+        (powerd / name).chmod(0o755)
+    yield powerd
+    # stop what a blocking test left running; processes that already ended may have a reused PID
+    pids = lines(tmp_path / "blocking")
+    if pids:
+        pids += [line.split()[0] for line in lines(tmp_path / "inkdoor.lock" / "watch")]
+    for pid in pids:
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except (OSError, ValueError):
+            pass
+
+
+def lines(path):
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def log_lines(tmp_path):
+    return [line.split(" ", 2)[2] for line in lines(tmp_path / "inkdoor" / "log.txt")]
+
+
+def watch_events(tmp_path, bin_dir, events, state="screenSaver", loop="$$"):
+    """Runs power_watch over ``events`` with powerd in ``state``, for the loop with PID ``loop``."""
+    (tmp_path / "events").write_text("".join(event + "\n" for event in events))
+    (tmp_path / "powerd" / "state").write_text(state + "\n")
+    run(tmp_path, f"POWER_SETTLE=0; power_watch {loop}", path_dirs=[bin_dir])
+
+
+def dead_pid():
+    process = subprocess.Popen(["true"])
+    process.wait()
+    return process.pid
+
+
+PRESSED = "power: pressed the power button (exit 0), state=active"
+PRESS = "-i com.lab126.powerd powerButton 1"
+
+
+def test_power_watch_brings_the_kindle_back_from_the_screen_saver(tmp_path, watch):
+    (tmp_path / "inkdoor.png").write_bytes(b"\x89PNG\r\n")
+    watch_events(tmp_path, watch, ["goingToScreenSaver 3"])
+    assert log_lines(tmp_path) == ["power event: goingToScreenSaver 3", PRESSED]
+    assert calls(tmp_path) == [PRESS]
+    assert lines(tmp_path / "eips") == [f"-f -g {tmp_path}/inkdoor.png"]   # the door, not a saver
+    # each line reaches storage before the next step: the Kindle may stop right after it
+    assert [int(n) for n in lines(tmp_path / "syncs")] == [1, 2]
+
+
+def test_power_watch_leaves_an_active_kindle_alone(tmp_path, watch):
+    # a press in the active state does nothing on the Kindle, but there is no reason to send one
+    watch_events(tmp_path, watch, ["goingToScreenSaver 2"], state="active")
+    assert log_lines(tmp_path) == ["power event: goingToScreenSaver 2"]
+    assert calls(tmp_path) == []
+
+
+def test_power_watch_logs_a_press_that_did_not_bring_it_back(tmp_path, watch):
+    (tmp_path / "inkdoor.png").write_bytes(b"\x89PNG\r\n")
+    (tmp_path / "press-ignored").write_text("")
+    (tmp_path / "fail-set").write_text("")
+    watch_events(tmp_path, watch, ["goingToScreenSaver 4"])
+    assert log_lines(tmp_path) == ["power event: goingToScreenSaver 4",
+                                   "power: pressed the power button (exit 1), state=screenSaver"]
+    assert lines(tmp_path / "eips") == []
+
+
+def test_power_watch_presses_and_logs_once_per_row_of_readyToSuspend(tmp_path, watch):
+    # powerd repeats readyToSuspend every few seconds until it suspends
+    (tmp_path / "press-ignored").write_text("")
+    watch_events(tmp_path, watch, ["readyToSuspend 10", "readyToSuspend 8", "battLevelChanged 99",
+                                   "readyToSuspend 7"], state="readyToSuspend")
+    assert log_lines(tmp_path) == ["power event: readyToSuspend 10",
+                                   "power: pressed the power button (exit 0), state=readyToSuspend"]
+    assert calls(tmp_path) == [PRESS]           # no RTC wakeup: a one-off one did not wake a PW4
+
+
+def test_power_watch_logs_readyToSuspend_again_after_another_event(tmp_path, watch):
+    watch_events(tmp_path, watch, ["readyToSuspend 10", "outOfScreenSaver 1", "readyToSuspend 9"],
+                 state="active")
+    assert log_lines(tmp_path) == ["power event: readyToSuspend 10",
+                                   "power event: outOfScreenSaver 1",
+                                   "power event: readyToSuspend 9"]
+
+
+def test_power_watch_brings_the_kindle_back_after_waking_up(tmp_path, watch):
+    # a Kindle woken some other way than the button wakes into the screen saver (powerd quotes
+    # the kind of suspend, as seen on a PW4)
+    watch_events(tmp_path, watch, ['suspending "mem"', "wakeupFromSuspend 61"])
+    assert log_lines(tmp_path) == ["power event: suspending mem",
+                                   "power event: wakeupFromSuspend 61", PRESSED]
+    assert calls(tmp_path) == [PRESS]
+
+
+def test_power_watch_skips_battery_timer_and_unknown_events(tmp_path, watch):
+    watch_events(tmp_path, watch, ["battLevelChanged 98", 'battStateInfoChanged {"battInfo":[]}',
+                                   "t1TimerReset", "exitingScreenSaver", "resuming", "charging",
+                                   "usbConfigured", "other 5", ""])
+    assert log_lines(tmp_path) == []
+    assert calls(tmp_path) == []
+
+
+def test_power_watch_logs_only_letters_and_digits(tmp_path, watch):
+    watch_events(tmp_path, watch, ["goingToScreenSaver 2;reboot", "suspending"], state="active")
+    assert log_lines(tmp_path) == ["power event: goingToScreenSaver 2reboot",
+                                   "power event: suspending"]
+
+
+def test_power_watch_stops_with_its_loop(tmp_path, watch):
+    watch_events(tmp_path, watch, ["goingToScreenSaver 2"], loop=dead_pid())
+    assert log_lines(tmp_path) == []
+    assert calls(tmp_path) == []
+
+
+def wait_for(condition, seconds=5):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+
+
+def test_power_watch_start_runs_one_watcher_per_loop(tmp_path, watch):
+    (tmp_path / "inkdoor.lock").mkdir()
+    (tmp_path / "block").write_text("")
+    shell = run(tmp_path, "keep_awake; power_watch_start; keep_awake; echo $$", path_dirs=[watch])
+    wait_for(lambda: lines(tmp_path / "waits"))
+    time.sleep(0.3)
+    assert len(lines(tmp_path / "waits")) == 1
+    assert lines(tmp_path / "waits") == ["-m -s 0 com.lab126.powerd *"]
+    assert lines(tmp_path / "inkdoor.lock" / "watch")[0].split()[1] == shell
+
+
+def test_power_watch_start_restarts_a_watcher_that_stopped(tmp_path, watch):
+    (tmp_path / "inkdoor.lock").mkdir()                 # lipc-wait-event ends at once here
+    run(tmp_path, 'power_watch_start; read -r pid owner < "$WATCH"; '
+                  'while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done; power_watch_start',
+        path_dirs=[watch])
+    wait_for(lambda: len(lines(tmp_path / "waits")) == 2)
+
+
+def test_power_watch_start_replaces_the_watcher_of_a_loop_that_died(tmp_path, watch):
+    (tmp_path / "inkdoor.lock").mkdir()
+    old = subprocess.Popen([shutil.which("sleep"), "30"])
+    (tmp_path / "inkdoor.lock" / "watch").write_text(f"{old.pid} {dead_pid()}\n")
+    shell = run(tmp_path, "power_watch_start; echo $$", path_dirs=[watch])
+    assert old.wait(timeout=5) is not None
+    wait_for(lambda: lines(tmp_path / "waits"))
+    watcher, owner = lines(tmp_path / "inkdoor.lock" / "watch")[0].split()
+    assert owner == shell and watcher != str(old.pid)
+
+
+def test_power_watch_start_only_runs_under_the_display(tmp_path, watch):
+    assert run(tmp_path, "power_watch_start && echo ok", path_dirs=[watch]) == "ok"   # no lock
+    assert not (tmp_path / "waits").exists()
+
+
+def test_power_watch_start_without_lipc_wait_event_does_nothing(tmp_path, powerd):
+    (tmp_path / "inkdoor.lock").mkdir()
+    assert run(tmp_path, "power_watch_start && echo ok", path_dirs=[powerd]) == "ok"
+    assert not (tmp_path / "inkdoor.lock" / "watch").exists()
+
+
+def test_power_watch_only_appends_to_the_log(tmp_path, watch):
+    # trimming stays with the loop's log(), so the two processes never rewrite the file together
+    log = tmp_path / "inkdoor" / "log.txt"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text("2026-01-01 00:00:00 old line\n" * 4000)       # over log()'s 100 KB
+    watch_events(tmp_path, watch, ["suspending mem"], state="active")
+    assert len(lines(log)) == 4001
+    assert log_lines(tmp_path)[-1] == "power event: suspending mem"
