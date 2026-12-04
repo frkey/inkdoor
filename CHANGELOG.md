@@ -9,6 +9,12 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+## [1.3.7] - 2026-12-04
+
+A Kindle fix: the display logs the Kindle's sleep events as they happen and brings it back out of
+the screen saver. Nothing changes in `config.toml`. Kindle scripts: 1.3.2 (`;kpm update`, then
+`;kpm upgrade`).
+
 ### Fixed
 
 - A Kindle that starts to fall asleep under the display is woken back up on its own, instead of
@@ -247,7 +253,8 @@ The first public release. Kindle scripts: 1.2.0.
 - English (US) and Brazilian Portuguese, with each language's clock and dates, in the door, the
   admin, the command line, the Kindle messages, the installers and the docs.
 
-[Unreleased]: https://github.com/frkey/inkdoor/compare/v1.3.6...HEAD
+[Unreleased]: https://github.com/frkey/inkdoor/compare/v1.3.7...HEAD
+[1.3.7]: https://github.com/frkey/inkdoor/releases/tag/v1.3.7
 [1.3.6]: https://github.com/frkey/inkdoor/releases/tag/v1.3.6
 [1.3.5]: https://github.com/frkey/inkdoor/releases/tag/v1.3.5
 [1.3.4]: https://github.com/frkey/inkdoor/releases/tag/v1.3.4
