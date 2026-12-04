@@ -52,8 +52,8 @@ The door never says **Free** without knowing: whenever it cannot tell, it says *
   back up when it starts to sleep, and writes each sleep event to the log right away, in lines like
   `power event: goingToScreenSaver 2` (2 is the power button, 3 the idle timer, 4 a magnetic cover)
   followed by `power: pressed the power button (exit 0), state=active`. If a log written by 1.3.2
-  ends with no such line, the Kindle stopped without going to sleep; after a restart the display still needs
-  **inkdoor - start display**.
+  ends with no such line, the Kindle stopped without going to sleep; after a restart the display
+  still needs **inkdoor - start display**.
 - **Back to the normal Kindle**: restart it (hold the power button). The display does not start
   again on its own.
 
