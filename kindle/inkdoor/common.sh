@@ -7,7 +7,6 @@ tr -d "\r" < "$DIR/config.sh" > /tmp/inkdoor-config.sh
 LOG="$DIR/log.txt"
 LOCKDIR=/tmp/inkdoor.lock      # holds the PID of the running loop
 WATCH="$LOCKDIR/watch"         # "<watcher PID> <loop PID>" of the running power_watch
-POWER_ALARM=60                 # seconds a suspended Kindle sleeps before powerd wakes it
 POWER_SETTLE=5                 # seconds powerd gets to finish a change before power_press looks
 IMG=/tmp/inkdoor.png
 HEADERS=/tmp/inkdoor.headers   # the last download's response headers
@@ -234,10 +233,11 @@ power_watch_start() {
 # and when the whole Kindle stops, the system log after its last 15-minute rotation is lost. So
 # powerd's sleep and wake events go to the log as they happen, synced to storage, with powerd's
 # argument: for goingToScreenSaver 2 is the power button, 3 the idle timer, 4 a magnetic cover.
-# Then it brings the Kindle back. powerd follows a press out of the screen saver, and accepts an
-# RTC wakeup only while ready to suspend: it repeats readyToSuspend every few seconds until it
-# suspends, so the alarm is set every time but logged once. A Kindle that suspends anyway wakes up
-# POWER_ALARM seconds later into the screen saver, and wakeupFromSuspend brings it back again.
+# Then it brings the Kindle back: powerd follows a press out of the screen saver, about a minute
+# before it gets ready to suspend. readyToSuspend gets one more press; powerd repeats that event
+# every few seconds until it suspends, so only the first of a row is logged. Events sent as the
+# Kindle suspends arrive when it wakes up (the argument of wakeupFromSuspend is the seconds asleep).
+# A one-off RTC wakeup set from lipc-set-prop did not wake a Paperwhite 4, so there is none.
 # Battery and timer events are not logged. It stops with its loop.
 power_watch() {
   power_loop=$1
@@ -248,12 +248,9 @@ power_watch() {
       power_line="power event: $power_event${power_arg:+ $power_arg}"
       case "$power_event" in
         readyToSuspend)
-          lipc-set-prop -i com.lab126.powerd rtcWakeup "$POWER_ALARM" >/dev/null 2>&1
-          power_alarm=$?
           [ "$power_ready" = 1 ] && continue
           power_ready=1
           power_log "$power_line"
-          power_log "power: wakeup alarm in ${POWER_ALARM}s (exit $power_alarm)"
           power_press
           ;;
         goingToScreenSaver|wakeupFromSuspend)

@@ -445,7 +445,6 @@ def dead_pid():
 
 PRESSED = "power: pressed the power button (exit 0), state=active"
 PRESS = "-i com.lab126.powerd powerButton 1"
-ALARM = "-i com.lab126.powerd rtcWakeup 60"
 
 
 def test_power_watch_brings_the_kindle_back_from_the_screen_saver(tmp_path, watch):
@@ -475,30 +474,28 @@ def test_power_watch_logs_a_press_that_did_not_bring_it_back(tmp_path, watch):
     assert lines(tmp_path / "eips") == []
 
 
-def test_power_watch_sets_the_alarm_on_every_readyToSuspend_and_logs_it_once(tmp_path, watch):
-    # powerd repeats readyToSuspend every few seconds, and takes an alarm only in that state
+def test_power_watch_presses_and_logs_once_per_row_of_readyToSuspend(tmp_path, watch):
+    # powerd repeats readyToSuspend every few seconds until it suspends
     (tmp_path / "press-ignored").write_text("")
     watch_events(tmp_path, watch, ["readyToSuspend 10", "readyToSuspend 8", "battLevelChanged 99",
                                    "readyToSuspend 7"], state="readyToSuspend")
     assert log_lines(tmp_path) == ["power event: readyToSuspend 10",
-                                   "power: wakeup alarm in 60s (exit 0)",
                                    "power: pressed the power button (exit 0), state=readyToSuspend"]
-    assert calls(tmp_path) == [ALARM, PRESS, ALARM, ALARM]
+    assert calls(tmp_path) == [PRESS]           # no RTC wakeup: a one-off one did not wake a PW4
 
 
 def test_power_watch_logs_readyToSuspend_again_after_another_event(tmp_path, watch):
     watch_events(tmp_path, watch, ["readyToSuspend 10", "outOfScreenSaver 1", "readyToSuspend 9"],
                  state="active")
     assert log_lines(tmp_path) == ["power event: readyToSuspend 10",
-                                   "power: wakeup alarm in 60s (exit 0)",
                                    "power event: outOfScreenSaver 1",
-                                   "power event: readyToSuspend 9",
-                                   "power: wakeup alarm in 60s (exit 0)"]
+                                   "power event: readyToSuspend 9"]
 
 
 def test_power_watch_brings_the_kindle_back_after_waking_up(tmp_path, watch):
-    # after a suspend, powerd wakes into the screen saver and suspends again a minute later
-    watch_events(tmp_path, watch, ["suspending mem", "wakeupFromSuspend 61"])
+    # a Kindle woken some other way than the button wakes into the screen saver (powerd quotes
+    # the kind of suspend, as seen on a PW4)
+    watch_events(tmp_path, watch, ['suspending "mem"', "wakeupFromSuspend 61"])
     assert log_lines(tmp_path) == ["power event: suspending mem",
                                    "power event: wakeupFromSuspend 61", PRESSED]
     assert calls(tmp_path) == [PRESS]
@@ -506,7 +503,8 @@ def test_power_watch_brings_the_kindle_back_after_waking_up(tmp_path, watch):
 
 def test_power_watch_skips_battery_timer_and_unknown_events(tmp_path, watch):
     watch_events(tmp_path, watch, ["battLevelChanged 98", 'battStateInfoChanged {"battInfo":[]}',
-                                   "t1TimerReset", "exitingScreenSaver", "charging", "other 5", ""])
+                                   "t1TimerReset", "exitingScreenSaver", "resuming", "charging",
+                                   "usbConfigured", "other 5", ""])
     assert log_lines(tmp_path) == []
     assert calls(tmp_path) == []
 
