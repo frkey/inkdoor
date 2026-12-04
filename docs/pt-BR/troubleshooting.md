@@ -54,8 +54,8 @@ As mensagens do Kindle não têm acento: a fonte de tela do aparelho não tem es
   acorda o Kindle quando ele começa a entrar em descanso e registra cada evento de descanso no log
   na mesma hora, em linhas como `power event: goingToScreenSaver 2` (2 é o botão liga/desliga, 3 o
   tempo sem uso, 4 uma capa magnética), seguidas de
-  `power: pressed the power button (exit 0), state=active`. Se o log termina sem nenhuma linha
-  dessas, o Kindle parou sem entrar em descanso; depois de reiniciar, o painel ainda precisa do
+  `power: pressed the power button (exit 0), state=active`. Se um log escrito pela 1.3.2
+  termina sem nenhuma linha dessas, o Kindle parou sem entrar em descanso; depois de reiniciar, o painel ainda precisa do
   **inkdoor - start display**.
 - **Voltar ao Kindle normal**: reinicie o aparelho (segure o botão liga/desliga). O painel não
   volta sozinho.

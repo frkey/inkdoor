@@ -390,9 +390,10 @@ def test_the_loop_starts_the_power_watch_once_the_framework_is_stopped():
 # --- powerd's sleep events: power_watch -------------------------------------------------------
 
 LIPC_WAIT = """#!/bin/sh
-echo "$$ $*" >> "{root}/waits"
+echo "$*" >> "{root}/waits"
 [ -f "{root}/events" ] && cat "{root}/events"
-[ -f "{root}/block" ] && exec "{sleep}" 30
+# a blocking stand-in records its PID (it stays the same process) so the fixture can stop it
+[ -f "{root}/block" ] && echo $$ >> "{root}/blocking" && exec "{sleep}" 30
 exit 0
 """
 FAKE_EIPS = """#!/bin/sh
@@ -410,8 +411,10 @@ def watch(tmp_path, powerd):
         (powerd / name).write_text(body.format(root=tmp_path, sleep=shutil.which("sleep")))
         (powerd / name).chmod(0o755)
     yield powerd
-    pids = [line.split()[0] for line in lines(tmp_path / "waits")]   # stop what a test left running
-    pids += [word for line in lines(tmp_path / "inkdoor.lock" / "watch") for word in line.split()[:1]]
+    # stop what a blocking test left running; processes that already ended may have a reused PID
+    pids = lines(tmp_path / "blocking")
+    if pids:
+        pids += [line.split()[0] for line in lines(tmp_path / "inkdoor.lock" / "watch")]
     for pid in pids:
         try:
             os.kill(int(pid), signal.SIGTERM)
@@ -534,7 +537,7 @@ def test_power_watch_start_runs_one_watcher_per_loop(tmp_path, watch):
     wait_for(lambda: lines(tmp_path / "waits"))
     time.sleep(0.3)
     assert len(lines(tmp_path / "waits")) == 1
-    assert lines(tmp_path / "waits")[0].endswith(" -m -s 0 com.lab126.powerd *")
+    assert lines(tmp_path / "waits") == ["-m -s 0 com.lab126.powerd *"]
     assert lines(tmp_path / "inkdoor.lock" / "watch")[0].split()[1] == shell
 
 
@@ -566,3 +569,13 @@ def test_power_watch_start_without_lipc_wait_event_does_nothing(tmp_path, powerd
     (tmp_path / "inkdoor.lock").mkdir()
     assert run(tmp_path, "power_watch_start && echo ok", path_dirs=[powerd]) == "ok"
     assert not (tmp_path / "inkdoor.lock" / "watch").exists()
+
+
+def test_power_watch_only_appends_to_the_log(tmp_path, watch):
+    # trimming stays with the loop's log(), so the two processes never rewrite the file together
+    log = tmp_path / "inkdoor" / "log.txt"
+    log.parent.mkdir(exist_ok=True)
+    log.write_text("2026-01-01 00:00:00 old line\n" * 4000)       # over log()'s 100 KB
+    watch_events(tmp_path, watch, ["suspending mem"], state="active")
+    assert len(lines(log)) == 4001
+    assert log_lines(tmp_path)[-1] == "power event: suspending mem"

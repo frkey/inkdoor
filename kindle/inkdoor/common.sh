@@ -287,9 +287,10 @@ power_press() {
   return 0
 }
 
-# A log line written to storage at once: the Kindle may suspend or stop right after it.
+# A log line written to storage at once: the Kindle may suspend or stop right after it. It only
+# appends: trimming is left to the loop's log(), so two processes never rewrite the file together.
 power_log() {
-  log "$@"
+  echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
   sync
 }
 
