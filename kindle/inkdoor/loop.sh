@@ -11,6 +11,7 @@ stop lab126_gui >/dev/null 2>&1 || /etc/init.d/framework stop >/dev/null 2>&1
 sleep 3
 eips -c
 power_watch_start           # logs powerd's sleep events and wakes the Kindle back up
+watchdog_start              # a Kindle that stops responding restarts by itself
 
 count=0
 failures=0
@@ -33,5 +34,6 @@ while true; do
     [ $failures -ge 3 ] && eips 1 1 "$MSG_NO_CONNECTION"
   fi
   keep_awake                # on every pass: an asleep Kindle never updates the door again
+  watchdog_beat             # this pass finished: the watchdog keeps being fed
   sleep "$pause"
 done

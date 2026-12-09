@@ -53,7 +53,13 @@ The door never says **Free** without knowing: whenever it cannot tell, it says *
   `power event: goingToScreenSaver 2` (2 is the power button, 3 the idle timer, 4 a magnetic cover)
   followed by `power: pressed the power button (exit 0), state=active`. If a log written by 1.3.2
   ends with no such line, the Kindle stopped without going to sleep; after a restart the display
-  still needs **inkdoor - start display**.
+  still needs **inkdoor - start display**. From the Kindle scripts 1.3.3, the display also uses
+  the Kindle's hardware watchdog (`/dev/watchdog0`, which the Paperwhite 4 has): if the Kindle
+  stops responding, or the display gets stuck for five minutes beyond its update interval, the
+  Kindle restarts by itself (on a Paperwhite 4, about 2 minutes later) and shows its home screen
+  instead of an old status. The log then has `watchdog: on (/dev/watchdog0)` after each start,
+  and, when the Kindle could still write it, a `watchdog:` line just before the restart. After the
+  restart, tap **inkdoor - start display**.
 - **Back to the normal Kindle**: restart it (hold the power button). The display does not start
   again on its own.
 

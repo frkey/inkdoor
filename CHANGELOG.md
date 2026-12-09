@@ -9,6 +9,14 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A Kindle that hangs under the display now restarts by itself through its hardware watchdog
+  (about 2 minutes later on a Paperwhite 4), instead of keeping an old status on the door until
+  someone restarts it. A display stuck for five minutes beyond its update interval restarts the
+  Kindle too. After the restart, start the display again. Needs the Kindle scripts 1.3.3.
+  ([#162](https://github.com/frkey/inkdoor/issues/162))
+
 ## [1.3.7] - 2026-12-04
 
 A Kindle fix: the display logs the Kindle's sleep events as they happen and brings it back out of
