@@ -64,9 +64,9 @@ As mensagens do Kindle não têm acento: a fonte de tela do aparelho não tem es
   quando o Kindle ainda consegue gravar, uma linha `watchdog:` logo antes do reinício. Se a porta
   não voltar depois do reinício, toque em **inkdoor - start display**.
 - **Voltar ao Kindle normal**: reinicie o aparelho (segure o botão liga/desliga). O painel não
-  volta sozinho. A partir dos scripts do Kindle 1.3.3, encerrar o painel de qualquer outro jeito
-  (parar o `loop.sh` ou iniciar de novo a interface do Kindle por um terminal) faz o Kindle
-  reiniciar sozinho alguns minutos depois, pelo watchdog.
+  volta sozinho. A partir dos scripts do Kindle 1.3.3, parar o painel de qualquer outro jeito
+  (matar o `loop.sh` por um terminal) faz o Kindle reiniciar sozinho alguns minutos depois, pelo
+  watchdog.
 
 ## Resultados do Testar link e do inkdoor check
 

@@ -61,9 +61,9 @@ The door never says **Free** without knowing: whenever it cannot tell, it says *
   Kindle could still write it, a `watchdog:` line just before the restart. If the door does not
   come back after the restart, tap **inkdoor - start display**.
 - **Back to the normal Kindle**: restart it (hold the power button). The display does not start
-  again on its own. From the Kindle scripts 1.3.3, ending the display any other way (stopping
-  `loop.sh` or starting the Kindle interface again from a terminal) makes the Kindle restart by
-  itself a few minutes later, through the watchdog.
+  again on its own. From the Kindle scripts 1.3.3, stopping the display any other way (killing
+  `loop.sh` from a terminal) makes the Kindle restart by itself a few minutes later, through the
+  watchdog.
 
 ## Test link and inkdoor check results
 
