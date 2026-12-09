@@ -10,8 +10,11 @@ import pytest
 FOLDER = os.path.join(os.path.dirname(__file__), "..", "kindle", "inkdoor")
 
 
-def run(tmp_path, script, interval=300, path_dirs=()):
-    """Sources common.sh with its Kindle folders moved into tmp_path, then runs ``script``."""
+def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None):
+    """Sources common.sh with its Kindle folders moved into tmp_path, then runs ``script``.
+
+    The watchdog device becomes ``watchdog``, or tmp_path/watchdog0 (not a device) by default.
+    """
     home = tmp_path / "inkdoor"
     home.mkdir(exist_ok=True)
     with open(os.path.join(FOLDER, "config.sh")) as f:
@@ -21,12 +24,15 @@ def run(tmp_path, script, interval=300, path_dirs=()):
         # /tmp first: tmp_path itself is under /tmp on Linux, and must not be replaced again
         common = f.read().replace("/tmp/", f"{tmp_path}/").replace("/mnt/us/inkdoor", str(home))
         common = common.replace("/sys/", f"{tmp_path}/sys/")
+        common = common.replace("/dev/watchdog0", watchdog or f"{tmp_path}/watchdog0")
     (home / "common.sh").write_text(common)
     # LC_ALL=C as on the Kindle: a UTF-8 locale makes some greps skip the PNG's binary header
     env = {**os.environ, "LC_ALL": "C",
            "PATH": os.pathsep.join([*map(str, path_dirs), os.environ["PATH"]])}
+    # the timeout turns a background helper that holds the output pipes (so the shell is never
+    # reaped and still looks alive) into a quick failure instead of a test run of half an hour
     return subprocess.run(["sh", "-c", f'. "{home}/common.sh"; {script}'], env=env, cwd=tmp_path,
-                          capture_output=True, text=True, check=True).stdout.strip()
+                          capture_output=True, text=True, check=True, timeout=60).stdout.strip()
 
 
 @pytest.mark.parametrize("headers, expected", [
@@ -375,14 +381,16 @@ def test_the_loop_keeps_the_kindle_awake_on_every_pass():
         lines = [line.strip() for line in f]
     end = lines.index("done")
     assert lines[end - 1] == 'sleep "$pause"'
-    assert lines[end - 2].startswith("keep_awake")
-    assert lines[end - 3] == "fi"
+    assert lines[end - 2].startswith("watchdog_beat")      # every pass counts, failed or not
+    assert lines[end - 3].startswith("keep_awake")
+    assert lines[end - 4] == "fi"
 
 
-def test_the_loop_starts_the_power_watch_once_the_framework_is_stopped():
+@pytest.mark.parametrize("helper", ["power_watch_start", "watchdog_start"])
+def test_the_loop_starts_its_helpers_once_the_framework_is_stopped(helper):
     with open(os.path.join(FOLDER, "loop.sh")) as f:
         lines = [line.strip() for line in f]
-    start = next(i for i, line in enumerate(lines) if line.startswith("power_watch_start"))
+    start = next(i for i, line in enumerate(lines) if line.startswith(helper))
     stop = next(i for i, line in enumerate(lines) if line.startswith("stop lab126_gui"))
     assert stop < start < lines.index("while true; do")
 
@@ -577,3 +585,122 @@ def test_power_watch_only_appends_to_the_log(tmp_path, watch):
     watch_events(tmp_path, watch, ["suspending mem"], state="active")
     assert len(lines(log)) == 4001
     assert log_lines(tmp_path)[-1] == "power event: suspending mem"
+
+
+# --- the hardware watchdog: watchdog_start, watchdog_feed, watchdog_beat ------------------------
+
+# Returns at once. During each of the first tmp_path/passes calls the loop finishes a pass, and a
+# call made while holding the watchdog device (descriptor 3) is recorded in tmp_path/fd3.
+FAKE_SLEEP = """#!/bin/sh
+echo "$*" >> "{root}/sleeps"
+if (true >&3) 2>/dev/null; then echo "$*" >> "{root}/fd3"; fi
+n=$(wc -l < "{root}/sleeps")
+[ "$n" -le "$(cat "{root}/passes" 2>/dev/null || echo 0)" ] && echo "$n" > "{root}/inkdoor.lock/beat"
+exit 0
+"""
+STOPPED = "watchdog: the display stopped, letting the Kindle restart"
+# an interval so long that a feeder spinning over the instant sleep never reaches its stall limit
+STILL = 1000000
+
+
+@pytest.fixture
+def dog(tmp_path, powerd):
+    """powerd plus a stand-in sleep and sync, under the display's lock."""
+    for name, body in (("sleep", FAKE_SLEEP), ("sync", FAKE_SYNC)):
+        (powerd / name).write_text(body.format(root=tmp_path))
+        (powerd / name).chmod(0o755)
+    (tmp_path / "inkdoor.lock").mkdir()
+    return powerd
+
+
+def dog_lines(tmp_path):
+    return [line for line in log_lines(tmp_path) if line.startswith("watchdog:")]
+
+
+def test_watchdog_feeds_while_the_loop_finishes_passes(tmp_path, dog):
+    (tmp_path / "passes").write_text("3\n")
+    run(tmp_path, "WATCHDOG_STALL=30; (watchdog_feed $$)", path_dirs=[dog])
+    device = tmp_path / "watchdog0"
+    # fed until more than 30 s went by without a pass (time counts in feeds of 10 s); never a "V",
+    # which would let the kernel turn it off
+    assert device.read_text() == "x" * 7
+    assert lines(tmp_path / "sleeps") == ["10"] * 7
+    assert log_lines(tmp_path) == [
+        f"watchdog: on ({device})",
+        "watchdog: no pass of the display for 40s, letting the Kindle restart"]
+    assert [int(n) for n in lines(tmp_path / "syncs")] == [1, 2]   # each line reaches storage
+    assert not (tmp_path / "fd3").exists()      # a leftover sleep never holds the device
+
+
+def test_watchdog_waits_the_interval_plus_five_minutes_for_a_pass(tmp_path, dog):
+    run(tmp_path, "(watchdog_feed $$)", interval=60, path_dirs=[dog])
+    # the longest wait between two downloads, plus 5 minutes for Wi-Fi and the download
+    assert len(lines(tmp_path / "sleeps")) == 36
+    assert dog_lines(tmp_path)[-1] == (
+        "watchdog: no pass of the display for 370s, letting the Kindle restart")
+
+
+def test_watchdog_lets_the_kindle_restart_when_the_loop_is_gone(tmp_path, dog):
+    run(tmp_path, f"(watchdog_feed {dead_pid()})", path_dirs=[dog])
+    device = tmp_path / "watchdog0"
+    assert device.read_text() == ""             # opened (which arms it), never fed, no "V"
+    assert log_lines(tmp_path) == [f"watchdog: on ({device})", STOPPED]
+
+
+def test_watchdog_beat_counts_the_passes(tmp_path):
+    (tmp_path / "inkdoor.lock").mkdir()
+    assert run(tmp_path, 'watchdog_beat; watchdog_beat; cat "$BEAT"') == "2"
+
+
+def test_watchdog_beat_without_the_lock_does_nothing(tmp_path):
+    assert run(tmp_path, "watchdog_beat && echo ok") == "ok"
+    assert not (tmp_path / "inkdoor.lock").exists()
+
+
+def test_watchdog_start_feeds_one_watchdog_per_loop(tmp_path, dog):
+    # keep_awake starts it again on every pass, so it must not start a second feeder
+    shell = run(tmp_path, "watchdog_start; watchdog_start; keep_awake; echo $$", interval=STILL,
+                path_dirs=[dog], watchdog="/dev/null")
+    wait_for(lambda: STOPPED in log_lines(tmp_path))
+    assert dog_lines(tmp_path) == ["watchdog: on (/dev/null)", STOPPED]
+    assert lines(tmp_path / "inkdoor.lock" / "watchdog")[0].split()[1] == shell
+
+
+def test_keep_awake_starts_the_watchdog(tmp_path, dog):
+    run(tmp_path, "keep_awake", interval=STILL, path_dirs=[dog], watchdog="/dev/null")
+    wait_for(lambda: STOPPED in log_lines(tmp_path))
+    assert dog_lines(tmp_path) == ["watchdog: on (/dev/null)", STOPPED]
+
+
+def test_watchdog_start_replaces_the_feeder_of_a_loop_that_died(tmp_path, dog):
+    old = subprocess.Popen([shutil.which("sleep"), "30"])
+    (tmp_path / "inkdoor.lock" / "watchdog").write_text(f"{old.pid} {dead_pid()}\n")
+    shell = run(tmp_path, "watchdog_start; echo $$", interval=STILL, path_dirs=[dog],
+                watchdog="/dev/null")
+    assert old.wait(timeout=5) is not None      # the device takes one holder at a time
+    feeder, owner = lines(tmp_path / "inkdoor.lock" / "watchdog")[0].split()
+    assert owner == shell and feeder != str(old.pid)
+    wait_for(lambda: STOPPED in log_lines(tmp_path))
+    assert dog_lines(tmp_path) == ["watchdog: on (/dev/null)", STOPPED]
+
+
+def test_watchdog_start_only_runs_under_the_display(tmp_path, dog):
+    (tmp_path / "inkdoor.lock").rmdir()
+    assert run(tmp_path, "watchdog_start && echo ok", path_dirs=[dog], watchdog="/dev/null") == "ok"
+    time.sleep(0.3)
+    assert dog_lines(tmp_path) == []
+
+
+@pytest.mark.parametrize("kind", ["missing", "plain file"])
+def test_watchdog_start_needs_a_device(tmp_path, dog, kind):
+    device = tmp_path / "watchdog0"
+    if kind == "plain file":
+        device.write_text("")
+    assert run(tmp_path, "watchdog_start && echo ok", path_dirs=[dog]) == "ok"
+    assert not (tmp_path / "inkdoor.lock" / "watchdog").exists()
+    # a missing node is never created (a Paperwhite 4 has no /dev/watchdog), a plain file never
+    # written
+    if kind == "plain file":
+        assert device.read_text() == ""
+    else:
+        assert not device.exists()

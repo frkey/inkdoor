@@ -56,9 +56,17 @@ As mensagens do Kindle não têm acento: a fonte de tela do aparelho não tem es
   tempo sem uso, 4 uma capa magnética), seguidas de
   `power: pressed the power button (exit 0), state=active`. Se um log escrito pela 1.3.2
   termina sem nenhuma linha dessas, o Kindle parou sem entrar em descanso; depois de reiniciar, o
-  painel ainda precisa do **inkdoor - start display**.
+  painel ainda precisa do **inkdoor - start display**. A partir dos scripts do Kindle 1.3.3, o
+  painel também usa o watchdog de hardware do Kindle (`/dev/watchdog0`, que o Paperwhite 4 tem):
+  se o Kindle parar de responder, ou se o painel travar por cinco minutos além do intervalo de
+  atualização, o Kindle reinicia sozinho (no Paperwhite 4, uns 2 minutos depois), o que tira o
+  status antigo da porta. O log passa a ter `watchdog: on (/dev/watchdog0)` a cada início e,
+  quando o Kindle ainda consegue gravar, uma linha `watchdog:` logo antes do reinício. Se a porta
+  não voltar depois do reinício, toque em **inkdoor - start display**.
 - **Voltar ao Kindle normal**: reinicie o aparelho (segure o botão liga/desliga). O painel não
-  volta sozinho.
+  volta sozinho. A partir dos scripts do Kindle 1.3.3, parar o painel de qualquer outro jeito
+  (matar o `loop.sh` por um terminal) faz o Kindle reiniciar sozinho alguns minutos depois, pelo
+  watchdog.
 
 ## Resultados do Testar link e do inkdoor check
 

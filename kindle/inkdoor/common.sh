@@ -8,6 +8,11 @@ LOG="$DIR/log.txt"
 LOCKDIR=/tmp/inkdoor.lock      # holds the PID of the running loop
 WATCH="$LOCKDIR/watch"         # "<watcher PID> <loop PID>" of the running power_watch
 POWER_SETTLE=5                 # seconds powerd gets to finish a change before power_press looks
+WATCHDOG=/dev/watchdog0        # the hardware watchdog (imx2-wdt on a Paperwhite 4, which has no
+                               # /dev/watchdog node)
+DOG="$LOCKDIR/watchdog"        # "<feeder PID> <loop PID>" of the running watchdog_feed
+BEAT="$LOCKDIR/beat"           # the loop's pass count, which watchdog_feed checks for progress
+WATCHDOG_FEED=10               # seconds between two feeds (hardware timeouts start at about 30 s)
 IMG=/tmp/inkdoor.png
 HEADERS=/tmp/inkdoor.headers   # the last download's response headers
 LIGHT_SAVED="$DIR/light-saved" # the frontlight level from before the night (survives a reboot)
@@ -20,6 +25,9 @@ LIGHT_NODES="/sys/devices/system/fl_tps6116x/fl_tps6116x0/fl_intensity /sys/clas
 case "$INTERVAL" in ''|*[!0-9]*) INTERVAL=300 ;; esac
 case "$FULL_REFRESH_EVERY" in ''|*[!0-9]*|0) FULL_REFRESH_EVERY=6 ;; esac
 [ "$INTERVAL" -ge 30 ] || INTERVAL=30
+# Seconds without a finished pass before watchdog_feed lets the Kindle restart: the longest wait
+# between two downloads plus five minutes for a slow Wi-Fi connection and download.
+WATCHDOG_STALL=$((INTERVAL + 300))
 
 # Messages. The Kindle's built-in screen font has no accents, so keep them ASCII.
 case "$LANGUAGE" in
@@ -174,9 +182,9 @@ light_restore() {
 # runs out: Wi-Fi and the light go off and the door keeps its last image until a restart. So every
 # pass restarts that timer and sets the property again when it is not 1. powerd's state goes to the
 # log when it changes, and at least once an hour, so a frozen door shows when it stopped and whether
-# it was charging. It also starts power_watch again when it stopped. Variables start with power_
-# (no "local" in POSIX sh); POWER_SEEN and POWER_LOGGED keep what was last logged between passes.
-# Every path returns 0.
+# it was charging. It also starts power_watch and watchdog_feed again when they stopped. Variables
+# start with power_ (no "local" in POSIX sh); POWER_SEEN and POWER_LOGGED keep what was last logged
+# between passes. Every path returns 0.
 keep_awake() {
   power_state="$(power_prop state)"
   power_prevent="$(power_prop preventScreenSaver)"
@@ -202,6 +210,7 @@ keep_awake() {
     lipc-set-prop com.lab126.powerd preventScreenSaver 1 >/dev/null 2>&1
   fi
   power_watch_start
+  watchdog_start
   return 0
 }
 
@@ -224,7 +233,9 @@ power_watch_start() {
     [ "${power_running#* }" = "$$" ] && return 0
     kill "$power_pid" 2>/dev/null
   fi
-  power_watch "$$" >/dev/null 2>&1 < /dev/null &
+  # A subshell, not a redirected function call: ash and dash keep copies of the caller's output on
+  # spare descriptors around a function call, and the background process would hold them open.
+  ( power_watch "$$" ) >/dev/null 2>&1 < /dev/null &
   echo "$! $$" > "$WATCH"
   return 0
 }
@@ -289,6 +300,76 @@ power_press() {
 power_log() {
   echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"
   sync
+}
+
+# Starts watchdog_feed in the background for this loop, unless it is already running. Like
+# power_watch_start, loop.sh calls it once the framework is stopped and keep_awake on every pass.
+# Without the display's lock, or without a watchdog device, nothing happens: such a Kindle runs the
+# display without one. The device takes one holder at a time, so a feeder left by a loop that died
+# is stopped first, and given a few seconds to let go.
+watchdog_start() {
+  [ -d "$LOCKDIR" ] || return 0
+  [ -c "$WATCHDOG" ] || return 0            # opening a missing node would create a plain file
+  dog_running="$(cat "$DOG" 2>/dev/null)"
+  dog_pid="${dog_running%% *}"
+  case "$dog_pid" in ''|*[!0-9]*) dog_pid="" ;; esac
+  if [ -n "$dog_pid" ] && kill -0 "$dog_pid" 2>/dev/null; then
+    [ "${dog_running#* }" = "$$" ] && return 0
+    kill "$dog_pid" 2>/dev/null
+    dog_wait=0
+    while [ "$dog_wait" -lt 5 ] && kill -0 "$dog_pid" 2>/dev/null; do
+      sleep 1
+      dog_wait=$((dog_wait + 1))
+    done
+  fi
+  ( watchdog_feed "$$" ) >/dev/null 2>&1 < /dev/null &      # a subshell: see power_watch_start
+  echo "$! $$" > "$DOG"
+  return 0
+}
+
+# Feeds the hardware watchdog while the display runs (loop.sh's PID in $1), so a Kindle that stops
+# responding restarts by itself instead of keeping an old status on the door. On a Paperwhite 4 the
+# restart comes about 2 minutes after the last feed, even when the whole system hangs. It only
+# feeds while the loop shows progress (the count watchdog_beat writes changes within
+# WATCHDOG_STALL seconds), so a loop stuck in one command ends in a restart too. When the loop is
+# gone or stuck, it writes a line and ends without the magic "V": the kernel then keeps the
+# watchdog running and the Kindle restarts. Nothing writes the "V" while the display runs, and the
+# display only ever stops with a restart. Time is counted in feeds, not read from the clock, so a
+# clock that jumps (the Kindle sets it over Wi-Fi) or a suspend does not count toward
+# WATCHDOG_STALL; on a model whose watchdog keeps running in suspend, the hardware may still
+# restart a suspended Kindle, which also takes the old status off the door. The
+# device stays on descriptor 3, closed for the commands it runs, so a leftover sleep never holds
+# it. Only watchdog_start calls it, after checking the device. Variables start with dog_.
+watchdog_feed() {
+  dog_loop=$1
+  exec 3>"$WATCHDOG" || exit 0              # in the background: a failed open just ends it
+  power_log "watchdog: on ($WATCHDOG)"
+  dog_seen=""
+  dog_still=0
+  while kill -0 "$dog_loop" 2>/dev/null; do
+    dog_beat="$(cat "$BEAT" 2>/dev/null 3>&-)"
+    if [ "$dog_beat" != "$dog_seen" ]; then
+      dog_seen=$dog_beat
+      dog_still=0
+    else
+      dog_still=$((dog_still + WATCHDOG_FEED))
+      if [ "$dog_still" -gt "$WATCHDOG_STALL" ]; then
+        power_log "watchdog: no pass of the display for ${dog_still}s, letting the Kindle restart"
+        exit 0
+      fi
+    fi
+    printf x >&3
+    sleep "$WATCHDOG_FEED" 3>&-
+  done
+  power_log "watchdog: the display stopped, letting the Kindle restart"
+}
+
+# Counts the loop's passes in $BEAT for watchdog_feed. loop.sh calls it after every pass, whether
+# the download worked or not: a server that is down is no reason to restart the Kindle.
+watchdog_beat() {
+  DOG_BEATS=$((${DOG_BEATS:-0} + 1))
+  echo "$DOG_BEATS" 2>/dev/null > "$BEAT"
+  return 0
 }
 
 ensure_wifi() {
