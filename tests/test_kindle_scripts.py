@@ -29,8 +29,10 @@ def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None):
     # LC_ALL=C as on the Kindle: a UTF-8 locale makes some greps skip the PNG's binary header
     env = {**os.environ, "LC_ALL": "C",
            "PATH": os.pathsep.join([*map(str, path_dirs), os.environ["PATH"]])}
+    # the timeout turns a background helper that holds the output pipes (so the shell is never
+    # reaped and still looks alive) into a quick failure instead of a test run of half an hour
     return subprocess.run(["sh", "-c", f'. "{home}/common.sh"; {script}'], env=env, cwd=tmp_path,
-                          capture_output=True, text=True, check=True).stdout.strip()
+                          capture_output=True, text=True, check=True, timeout=60).stdout.strip()
 
 
 @pytest.mark.parametrize("headers, expected", [

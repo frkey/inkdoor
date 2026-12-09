@@ -233,7 +233,9 @@ power_watch_start() {
     [ "${power_running#* }" = "$$" ] && return 0
     kill "$power_pid" 2>/dev/null
   fi
-  power_watch "$$" >/dev/null 2>&1 < /dev/null &
+  # A subshell, not a redirected function call: ash and dash keep copies of the caller's output on
+  # spare descriptors around a function call, and the background process would hold them open.
+  ( power_watch "$$" ) >/dev/null 2>&1 < /dev/null &
   echo "$! $$" > "$WATCH"
   return 0
 }
@@ -320,7 +322,7 @@ watchdog_start() {
       dog_wait=$((dog_wait + 1))
     done
   fi
-  watchdog_feed "$$" >/dev/null 2>&1 < /dev/null &
+  ( watchdog_feed "$$" ) >/dev/null 2>&1 < /dev/null &      # a subshell: see power_watch_start
   echo "$! $$" > "$DOG"
   return 0
 }
