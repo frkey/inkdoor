@@ -9,6 +9,12 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+## [1.3.8] - 2026-12-09
+
+A Kindle fix: a Kindle that hangs under the display restarts by itself through its hardware
+watchdog. Nothing changes in `config.toml`. Kindle scripts: 1.3.3 (`;kpm update`, then
+`;kpm upgrade`).
+
 ### Fixed
 
 - A Kindle that hangs under the display now restarts by itself through its hardware watchdog
@@ -261,7 +267,8 @@ The first public release. Kindle scripts: 1.2.0.
 - English (US) and Brazilian Portuguese, with each language's clock and dates, in the door, the
   admin, the command line, the Kindle messages, the installers and the docs.
 
-[Unreleased]: https://github.com/frkey/inkdoor/compare/v1.3.7...HEAD
+[Unreleased]: https://github.com/frkey/inkdoor/compare/v1.3.8...HEAD
+[1.3.8]: https://github.com/frkey/inkdoor/releases/tag/v1.3.8
 [1.3.7]: https://github.com/frkey/inkdoor/releases/tag/v1.3.7
 [1.3.6]: https://github.com/frkey/inkdoor/releases/tag/v1.3.6
 [1.3.5]: https://github.com/frkey/inkdoor/releases/tag/v1.3.5
