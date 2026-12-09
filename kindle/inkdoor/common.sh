@@ -333,7 +333,9 @@ watchdog_start() {
 # gone or stuck, it writes a line and ends without the magic "V": the kernel then keeps the
 # watchdog running and the Kindle restarts. Nothing writes the "V" while the display runs, and the
 # display only ever stops with a restart. Time is counted in feeds, not read from the clock, so a
-# clock that jumps (the Kindle sets it over Wi-Fi) or a suspend is not time without progress. The
+# clock that jumps (the Kindle sets it over Wi-Fi) or a suspend does not count toward
+# WATCHDOG_STALL; on a model whose watchdog keeps running in suspend, the hardware may still
+# restart a suspended Kindle, which also takes the old status off the door. The
 # device stays on descriptor 3, closed for the commands it runs, so a leftover sleep never holds
 # it. Only watchdog_start calls it, after checking the device. Variables start with dog_.
 watchdog_feed() {

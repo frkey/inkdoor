@@ -597,6 +597,8 @@ n=$(wc -l < "{root}/sleeps")
 exit 0
 """
 STOPPED = "watchdog: the display stopped, letting the Kindle restart"
+# an interval so long that a feeder spinning over the instant sleep never reaches its stall limit
+STILL = 1000000
 
 
 @pytest.fixture
@@ -655,7 +657,7 @@ def test_watchdog_beat_without_the_lock_does_nothing(tmp_path):
 
 def test_watchdog_start_feeds_one_watchdog_per_loop(tmp_path, dog):
     # keep_awake starts it again on every pass, so it must not start a second feeder
-    shell = run(tmp_path, "watchdog_start; watchdog_start; keep_awake; echo $$", interval=3000,
+    shell = run(tmp_path, "watchdog_start; watchdog_start; keep_awake; echo $$", interval=STILL,
                 path_dirs=[dog], watchdog="/dev/null")
     wait_for(lambda: STOPPED in log_lines(tmp_path))
     assert dog_lines(tmp_path) == ["watchdog: on (/dev/null)", STOPPED]
@@ -663,7 +665,7 @@ def test_watchdog_start_feeds_one_watchdog_per_loop(tmp_path, dog):
 
 
 def test_keep_awake_starts_the_watchdog(tmp_path, dog):
-    run(tmp_path, "keep_awake", interval=3000, path_dirs=[dog], watchdog="/dev/null")
+    run(tmp_path, "keep_awake", interval=STILL, path_dirs=[dog], watchdog="/dev/null")
     wait_for(lambda: STOPPED in log_lines(tmp_path))
     assert dog_lines(tmp_path) == ["watchdog: on (/dev/null)", STOPPED]
 
@@ -671,7 +673,7 @@ def test_keep_awake_starts_the_watchdog(tmp_path, dog):
 def test_watchdog_start_replaces_the_feeder_of_a_loop_that_died(tmp_path, dog):
     old = subprocess.Popen([shutil.which("sleep"), "30"])
     (tmp_path / "inkdoor.lock" / "watchdog").write_text(f"{old.pid} {dead_pid()}\n")
-    shell = run(tmp_path, "watchdog_start; echo $$", interval=3000, path_dirs=[dog],
+    shell = run(tmp_path, "watchdog_start; echo $$", interval=STILL, path_dirs=[dog],
                 watchdog="/dev/null")
     assert old.wait(timeout=5) is not None      # the device takes one holder at a time
     feeder, owner = lines(tmp_path / "inkdoor.lock" / "watchdog")[0].split()

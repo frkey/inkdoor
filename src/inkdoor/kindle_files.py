@@ -26,7 +26,7 @@ KPM_HOOKS = ("kpm/install.sh", "kpm/uninstall.sh")
 # bump it whenever a file in SCRIPTS or KPM_HOOKS changes. A test compares SCRIPTS_SHA256 with
 # the files and fails until both are updated.
 KINDLE_VERSION = (1, 3, 3)
-SCRIPTS_SHA256 = "ef4e87605faf3dcfb74d19e544eda34003437291e8a2302a2bb5b19eacdb4db3"
+SCRIPTS_SHA256 = "1b30a5bff52e55e5a817958edeb314c46c9877239c2ccd0ea3ff29fb24d81837"
 PACKAGE_ID = "inkdoor"
 _STAMP = (2026, 1, 1, 0, 0, 0)            # fixed timestamps: the same files make the same archive
 _MTIME = int(dt.datetime(*_STAMP, tzinfo=dt.timezone.utc).timestamp())
