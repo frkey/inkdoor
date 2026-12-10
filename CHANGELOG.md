@@ -9,6 +9,13 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+### Added
+
+- The door shows "battery low: charge the Kindle" in a corner while the Kindle is not charging and
+  its battery is below 50%, so a loose cable or an outlet that was turned off shows before the
+  Kindle runs out. Needs the Kindle scripts 1.3.4.
+  ([#154](https://github.com/frkey/inkdoor/issues/154))
+
 ## [1.3.8] - 2026-12-09
 
 A Kindle fix: a Kindle that hangs under the display restarts by itself through its hardware

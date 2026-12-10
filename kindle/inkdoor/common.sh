@@ -13,6 +13,7 @@ WATCHDOG=/dev/watchdog0        # the hardware watchdog (imx2-wdt on a Paperwhite
 DOG="$LOCKDIR/watchdog"        # "<feeder PID> <loop PID>" of the running watchdog_feed
 BEAT="$LOCKDIR/beat"           # the loop's pass count, which watchdog_feed checks for progress
 WATCHDOG_FEED=10               # seconds between two feeds (hardware timeouts start at about 30 s)
+BATTERY_LOW=50                 # below this battery level, a Kindle that is not charging says so
 IMG=/tmp/inkdoor.png
 HEADERS=/tmp/inkdoor.headers   # the last download's response headers
 LIGHT_SAVED="$DIR/light-saved" # the frontlight level from before the night (survives a reboot)
@@ -33,6 +34,7 @@ WATCHDOG_STALL=$((INTERVAL + 300))
 case "$LANGUAGE" in
   pt*)
     MSG_NO_CONNECTION="sem conexao com o PC"
+    MSG_BATTERY_LOW="bateria fraca: carregue o Kindle"
     MSG_ADDRESS="Endereco"
     MSG_WIFI="Conectando ao Wi-Fi..."
     MSG_WIFI_FAILED="FALHOU: o Wi-Fi nao conectou"
@@ -47,6 +49,7 @@ case "$LANGUAGE" in
     ;;
   *)
     MSG_NO_CONNECTION="cannot reach the computer"
+    MSG_BATTERY_LOW="battery low: charge the Kindle"
     MSG_ADDRESS="Address"
     MSG_WIFI="Connecting to Wi-Fi..."
     MSG_WIFI_FAILED="FAILED: Wi-Fi did not connect"
@@ -211,6 +214,20 @@ keep_awake() {
   fi
   power_watch_start
   watchdog_start
+  return 0
+}
+
+# Shows a notice on the door, one line below the connection notice, while the Kindle is not
+# charging and its battery is below BATTERY_LOW percent: a loose cable or an outlet that was turned
+# off shows before the Kindle dies and leaves an old status on the door. loop.sh calls it on every
+# pass, after the image; the next image drawn takes the notice away once the Kindle charges again.
+# A level or charging state that cannot be read shows nothing. Variables start with battery_.
+battery_notice() {
+  battery_level="$(power_prop battLevel)"
+  case "$battery_level" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$(power_prop isCharging)" = "0" ] || return 0
+  [ "$battery_level" -lt "$BATTERY_LOW" ] || return 0
+  eips 1 2 "$MSG_BATTERY_LOW ($battery_level%)" >/dev/null 2>&1
   return 0
 }
 

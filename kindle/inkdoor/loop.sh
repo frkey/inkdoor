@@ -33,6 +33,7 @@ while true; do
     # after 3 failures, show a small notice in the corner
     [ $failures -ge 3 ] && eips 1 1 "$MSG_NO_CONNECTION"
   fi
+  battery_notice            # after the image: a Kindle about to run out says so on the door
   keep_awake                # on every pass: an asleep Kindle never updates the door again
   watchdog_beat             # this pass finished: the watchdog keeps being fed
   sleep "$pause"

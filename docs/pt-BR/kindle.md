@@ -138,3 +138,8 @@ não inicia sozinho depois de reiniciar.
 - **Sem conexão**: depois de 3 falhas seguidas, aparece "sem conexao com o PC" no canto da tela.
   O histórico fica em `inkdoor/log.txt`, e a
   [Solução de problemas](troubleshooting.md#no-kindle) explica cada mensagem.
+- **Bateria fraca**: enquanto o Kindle não estiver carregando e a bateria estiver abaixo de 50%,
+  aparece "bateria fraca: carregue o Kindle" no canto, abaixo do aviso de conexão, para um cabo
+  solto aparecer antes de o Kindle descarregar e deixar um status antigo na porta. O aviso some na
+  próxima atualização depois que o Kindle volta a carregar. Isso precisa dos scripts do Kindle a
+  partir da versão 1.3.4.

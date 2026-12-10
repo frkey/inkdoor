@@ -137,3 +137,7 @@ start by itself after a restart.
 - **No connection**: after 3 failures in a row, "cannot reach the computer" appears in the
   corner of the screen. The history is in `inkdoor/log.txt`, and
   [Troubleshooting](troubleshooting.md#on-the-kindle) explains every message.
+- **Low battery**: while the Kindle is not charging and its battery is below 50%, "battery low:
+  charge the Kindle" appears in the corner, below the connection notice, so a loose cable shows
+  before the Kindle runs out and keeps an old status on the door. It goes away with the next update
+  once the Kindle charges again. This needs the Kindle scripts from version 1.3.4.
