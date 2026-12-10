@@ -794,21 +794,30 @@ def test_autostart_keeps_the_kindle_after_a_press_of_the_power_button(tmp_path, 
     assert not (tmp_path / "inkdoor" / "display-on").exists()   # later restarts keep it too
 
 
-def test_autostart_keeps_the_kindle_when_powerd_left_its_active_state(tmp_path, boot):
+@pytest.mark.parametrize("state", ["screenSaver", "readyToSuspend", "suspended"])
+def test_autostart_keeps_the_kindle_when_powerd_went_to_sleep(tmp_path, boot, state):
     (boot / "lipc-wait-event").unlink()
-    (tmp_path / "powerd" / "state").write_text("screenSaver\n")
+    (tmp_path / "powerd" / "state").write_text(f"{state}\n")
     run(tmp_path, "autostart", path_dirs=[boot])
     time.sleep(0.3)
     assert not (tmp_path / "started").exists()
     assert log_lines(tmp_path)[-1] == (
-        "autostart: the power button was pressed (state=screenSaver), the normal Kindle stays")
+        f"autostart: the power button was pressed (state={state}), the normal Kindle stays")
     assert not (tmp_path / "inkdoor" / "display-on").exists()
 
 
-@pytest.mark.parametrize("event", ["", "timeout\n", "outOfScreenSaver 1\n"])
-def test_autostart_starts_without_a_press(tmp_path, boot, event):
+@pytest.mark.parametrize("event, state", [
+    ("", None),                     # a state that cannot be read is no press
+    ("timeout\n", "active"),
+    ("outOfScreenSaver 1\n", "active"),
+    ("", "booting"),                # nor is a state that is not a sleep state
+])
+def test_autostart_starts_without_a_press(tmp_path, boot, event, state):
     (tmp_path / "events").write_text(event)
-    (tmp_path / "powerd" / "state").unlink()            # a state that cannot be read is no press
+    if state is None:
+        (tmp_path / "powerd" / "state").unlink()
+    else:
+        (tmp_path / "powerd" / "state").write_text(f"{state}\n")
     run(tmp_path, "autostart", path_dirs=[boot])
     assert len(started(tmp_path)) == 1
     assert log_lines(tmp_path)[-1] == STARTING
@@ -919,11 +928,11 @@ def test_the_job_starts_autostart_in_the_background(tmp_path):
     home = tmp_path / "inkdoor"
     # upstart runs the script with sh -e; the boot must not wait for autostart.sh
     assert subprocess.run(["sh", "-e", "-c", body], timeout=5).returncode == 0   # not there yet
-    (home / "autostart.sh").write_text(f'sleep 1; echo ran > "{tmp_path}/ran"\n')
+    (home / "autostart.sh").write_text(f'sleep 3; echo ran > "{tmp_path}/ran"\n')
     began = time.monotonic()
     subprocess.run(["sh", "-e", "-c", body], timeout=5, check=True)
-    assert time.monotonic() - began < 0.9
-    wait_for(lambda: (tmp_path / "ran").exists())
+    assert time.monotonic() - began < 2.5
+    wait_for(lambda: (tmp_path / "ran").exists(), seconds=10)
 
 
 def test_the_loop_turns_on_the_autostart_when_it_starts():

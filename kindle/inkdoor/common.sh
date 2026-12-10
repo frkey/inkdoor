@@ -114,7 +114,7 @@ start_display() {
 # autostart.sh, which calls this, once the Kindle interface has started. It only acts when the
 # display was on before the restart ($DISPLAY_ON, which loop.sh creates), and first leaves
 # AUTOSTART_WAIT seconds with a note on the screen. A press of the power button in that time (powerd
-# then leaves its active state, and sends goingToScreenSaver) keeps the normal Kindle and removes
+# then sends goingToScreenSaver and goes to its screen saver) keeps the normal Kindle and removes
 # $DISPLAY_ON, so later restarts keep it too, until the display is started again. Time is counted
 # in steps, not read from the clock, which the Kindle may set over Wi-Fi meanwhile. Variables start
 # with auto_.
@@ -136,8 +136,11 @@ autostart() {
       return 0
     fi
     auto_state="$(power_prop state)"
-    if grep -q '^goingToScreenSaver' "$AUTOSTART_LOCK/press" 2>/dev/null ||
-       { [ "$auto_state" != "active" ] && [ "$auto_state" != "?" ]; }; then
+    case "$auto_state" in                   # only a sleep state is a press: anything else, or a
+      *[Ss]creen[Ss]aver*|*[Ss]uspend*) auto_asleep=1 ;;   # state that cannot be read, is not
+      *) auto_asleep="" ;;
+    esac
+    if grep -q '^goingToScreenSaver' "$AUTOSTART_LOCK/press" 2>/dev/null || [ -n "$auto_asleep" ]; then
       [ -n "$auto_waiter" ] && kill "$auto_waiter" 2>/dev/null
       rm -f "$DISPLAY_ON"
       log "autostart: the power button was pressed (state=$auto_state), the normal Kindle stays"
