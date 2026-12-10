@@ -13,6 +13,12 @@ WATCHDOG=/dev/watchdog0        # the hardware watchdog (imx2-wdt on a Paperwhite
 DOG="$LOCKDIR/watchdog"        # "<feeder PID> <loop PID>" of the running watchdog_feed
 BEAT="$LOCKDIR/beat"           # the loop's pass count, which watchdog_feed checks for progress
 WATCHDOG_FEED=10               # seconds between two feeds (hardware timeouts start at about 30 s)
+DISPLAY_ON="$DIR/display-on"   # while it exists, a restart shows the door again (autostart)
+AUTOSTART_JOB=/etc/upstart/inkdoor.conf   # the upstart job that runs autostart.sh at boot
+AUTOSTART_LOCK=/tmp/inkdoor.autostart     # autostart acts once per boot (/tmp starts empty)
+AUTOSTART_WAIT=120             # seconds, from the start of the Kindle interface, in which a press
+                               # of the power button keeps the normal Kindle
+AUTOSTART_STEP=5               # seconds between two looks for that press
 IMG=/tmp/inkdoor.png
 HEADERS=/tmp/inkdoor.headers   # the last download's response headers
 LIGHT_SAVED="$DIR/light-saved" # the frontlight level from before the night (survives a reboot)
@@ -33,6 +39,8 @@ WATCHDOG_STALL=$((INTERVAL + 300))
 case "$LANGUAGE" in
   pt*)
     MSG_NO_CONNECTION="sem conexao com o PC"
+    MSG_AUTOSTART="o inkdoor mostra a porta em"
+    MSG_AUTOSTART_SKIP="aperte o botao liga/desliga para usar o Kindle"
     MSG_ADDRESS="Endereco"
     MSG_WIFI="Conectando ao Wi-Fi..."
     MSG_WIFI_FAILED="FALHOU: o Wi-Fi nao conectou"
@@ -47,6 +55,8 @@ case "$LANGUAGE" in
     ;;
   *)
     MSG_NO_CONNECTION="cannot reach the computer"
+    MSG_AUTOSTART="inkdoor shows the door in"
+    MSG_AUTOSTART_SKIP="press the power button to keep the Kindle"
     MSG_ADDRESS="Address"
     MSG_WIFI="Connecting to Wi-Fi..."
     MSG_WIFI_FAILED="FAILED: Wi-Fi did not connect"
@@ -86,6 +96,110 @@ take_lock() {
 
 is_running() {
   [ -d "$LOCKDIR" ] && kill -0 "$(cat "$LOCKDIR/pid" 2>/dev/null)" 2>/dev/null
+}
+
+# Starts loop.sh in the background, detached from the caller, unless the display already runs.
+# "inkdoor - start display" and autostart use it.
+start_display() {
+  is_running && return 0
+  if command -v setsid >/dev/null 2>&1; then
+    setsid nohup /bin/sh "$DIR/loop.sh" >/dev/null 2>&1 < /dev/null &
+  else
+    nohup /bin/sh "$DIR/loop.sh" >/dev/null 2>&1 < /dev/null &
+  fi
+  return 0
+}
+
+# Shows the door again after the Kindle restarts. The upstart job from autostart_install runs
+# autostart.sh, which calls this, once the Kindle interface has started. It only acts when the
+# display was on before the restart ($DISPLAY_ON, which loop.sh creates), and first leaves
+# AUTOSTART_WAIT seconds with a note on the screen. A press of the power button in that time (powerd
+# then leaves its active state, and sends goingToScreenSaver) keeps the normal Kindle and removes
+# $DISPLAY_ON, so later restarts keep it too, until the display is started again. Time is counted
+# in steps, not read from the clock, which the Kindle may set over Wi-Fi meanwhile. Variables start
+# with auto_.
+autostart() {
+  [ -f "$DISPLAY_ON" ] || return 0
+  mkdir "$AUTOSTART_LOCK" 2>/dev/null || return 0
+  is_running && return 0
+  log "autostart: the display was on before the restart; it starts in ${AUTOSTART_WAIT}s unless the power button is pressed"
+  auto_waiter=""
+  if command -v lipc-wait-event >/dev/null 2>&1; then
+    lipc-wait-event -s "$AUTOSTART_WAIT" com.lab126.powerd goingToScreenSaver \
+      > "$AUTOSTART_LOCK/press" 2>/dev/null < /dev/null &
+    auto_waiter=$!
+  fi
+  auto_waited=0
+  while [ "$auto_waited" -lt "$AUTOSTART_WAIT" ]; do
+    if is_running; then                     # someone started it meanwhile: nothing left to do
+      [ -n "$auto_waiter" ] && kill "$auto_waiter" 2>/dev/null
+      return 0
+    fi
+    auto_state="$(power_prop state)"
+    if grep -q '^goingToScreenSaver' "$AUTOSTART_LOCK/press" 2>/dev/null ||
+       { [ "$auto_state" != "active" ] && [ "$auto_state" != "?" ]; }; then
+      [ -n "$auto_waiter" ] && kill "$auto_waiter" 2>/dev/null
+      rm -f "$DISPLAY_ON"
+      log "autostart: the power button was pressed (state=$auto_state), the normal Kindle stays"
+      return 0
+    fi
+    # the note waits for the home screen, and comes back in case the Kindle drew over it
+    if [ "$auto_waited" -ge 30 ] && [ $((auto_waited % 15)) -eq 0 ]; then
+      eips 1 1 "$MSG_AUTOSTART $((AUTOSTART_WAIT - auto_waited)) s " >/dev/null 2>&1
+      eips 1 2 "$MSG_AUTOSTART_SKIP" >/dev/null 2>&1
+    fi
+    sleep "$AUTOSTART_STEP"
+    auto_waited=$((auto_waited + AUTOSTART_STEP))
+  done
+  [ -n "$auto_waiter" ] && kill "$auto_waiter" 2>/dev/null
+  log "autostart: starting the display"
+  start_display
+}
+
+# The upstart job that runs autostart.sh once the Kindle interface has started. It starts it in
+# the background and ends at once, so the boot never waits for it, and does nothing once inkdoor
+# is gone from the Kindle's storage (or while the storage is on a computer over USB).
+autostart_job() {
+  cat <<EOF
+# inkdoor: shows the door again after the Kindle restarts, if the display was on before.
+# Installed by $DIR/loop.sh. Removing inkdoor with KPM removes it too.
+start on started lab126_gui
+task
+script
+  [ -f $DIR/autostart.sh ] || exit 0
+  if command -v setsid >/dev/null 2>&1; then
+    setsid /bin/sh $DIR/autostart.sh >/dev/null 2>&1 < /dev/null &
+  else
+    /bin/sh $DIR/autostart.sh >/dev/null 2>&1 < /dev/null &
+  fi
+end script
+EOF
+}
+
+# Puts autostart_job in /etc/upstart, unless it is already there as it is. loop.sh calls it on
+# every start, so a manual install, a firmware update (which replaces the system partition) or a
+# newer job gets it from the next "inkdoor - start display". The system partition is read-only:
+# mntroot makes it writable for the copy and read-only again, unless it was writable already. A
+# Kindle without upstart (firmware older than 5) gets no autostart. Every path returns 0.
+autostart_install() {
+  auto_dir="${AUTOSTART_JOB%/*}"
+  [ -d "$auto_dir" ] || return 0
+  auto_job="$(autostart_job)"
+  [ "$(cat "$AUTOSTART_JOB" 2>/dev/null)" = "$auto_job" ] && return 0
+  auto_remount=""
+  if [ ! -w "$auto_dir" ]; then
+    mntroot rw >/dev/null 2>&1 && auto_remount=1
+  fi
+  if printf '%s\n' "$auto_job" 2>/dev/null > "$AUTOSTART_JOB.tmp" &&
+     mv "$AUTOSTART_JOB.tmp" "$AUTOSTART_JOB" 2>/dev/null; then
+    log "autostart: installed $AUTOSTART_JOB"
+  else
+    rm -f "$AUTOSTART_JOB.tmp" 2>/dev/null
+    log "autostart: could not install $AUTOSTART_JOB, the display will not start after a restart"
+  fi
+  sync
+  [ -n "$auto_remount" ] && mntroot ro >/dev/null 2>&1
+  return 0
 }
 
 download() {

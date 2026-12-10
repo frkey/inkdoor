@@ -7,7 +7,7 @@ ROOT="${INKDOOR_KINDLE_ROOT:-/mnt/us}"
 DEST="$ROOT/inkdoor"
 DOCS="$ROOT/documents"
 mkdir -p "$DEST" "$DOCS"
-cp payload/inkdoor/common.sh payload/inkdoor/loop.sh "$DEST/"
+cp payload/inkdoor/common.sh payload/inkdoor/loop.sh payload/inkdoor/autostart.sh "$DEST/"
 if [ -f "$DEST/config.sh" ]; then
   # Keep the settings already there; only point URL at the server this package came from.
   # The server checked the address: no quotes, "|", "&", "$" or backslashes.

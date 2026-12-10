@@ -87,6 +87,7 @@ Kindle/
 │   ├── inkdoor-test.sh        ← from kindle/documents/
 │   └── inkdoor-kpm.sh         ← from kindle/documents/ (optional, for KPM updates)
 └── inkdoor/                   ← the whole kindle/inkdoor/ folder
+    ├── autostart.sh
     ├── common.sh
     ├── config.sh
     └── loop.sh
@@ -112,8 +113,18 @@ Eject the Kindle. The library now shows:
 - **inkdoor - start display**: turns off the Kindle interface and starts showing your day.
 - **inkdoor - connect KPM**: only needed once, for [updates through KPM](#updates-through-kpm-optional).
 
-**To get the normal Kindle back, restart it** (hold the power button). The display does not
-start by itself after a restart.
+**After a restart, the door comes back by itself** (from the Kindle scripts 1.3.4). If the display
+was on, the Kindle first shows its home screen for about two minutes, with a note at the top, and
+then the display starts again. For this, the display puts a small startup job in the Kindle's
+system (`/etc/upstart/inkdoor.conf`) the first time it starts, and `;kpm uninstall inkdoor`
+removes it. A Kindle software update removes it too, and the next **inkdoor - start display**
+puts it back.
+
+**To get the normal Kindle back, restart it** (hold the power button). When the home screen shows
+"press the power button to keep the Kindle", press the power button once: the Kindle goes to its
+screen saver, and the next press wakes it up as a normal Kindle. Later restarts keep the normal
+Kindle too, until you tap **inkdoor - start display** again. You can also delete
+`inkdoor/display-on` with the Kindle connected over USB, then restart it.
 
 ## Tips
 

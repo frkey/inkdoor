@@ -37,7 +37,8 @@ def test_package_has_the_manifest_hooks_and_scripts():
     archive = package()
     assert archive.getnames() == [
         "manifest.json", "install.sh", "uninstall.sh",
-        "payload/inkdoor/common.sh", "payload/inkdoor/loop.sh", "payload/inkdoor/config.sh",
+        "payload/inkdoor/common.sh", "payload/inkdoor/loop.sh", "payload/inkdoor/autostart.sh",
+        "payload/inkdoor/config.sh",
         "payload/documents/inkdoor-start.sh", "payload/documents/inkdoor-test.sh",
         "payload/documents/inkdoor-kpm.sh"]
     manifest = json.load(archive.extractfile("manifest.json"))
@@ -65,15 +66,17 @@ def unpack(tmp_path, name, url=URL, language="en-US"):
     return folder
 
 
-def hook(folder, script, root, *args):
-    env = {**os.environ, "INKDOOR_KINDLE_ROOT": str(root)}
+def hook(folder, script, root, *args, path_dirs=()):
+    env = {**os.environ, "INKDOOR_KINDLE_ROOT": str(root),
+           "INKDOOR_UPSTART_JOB": str(root.parent / "etc" / "upstart" / "inkdoor.conf"),
+           "PATH": os.pathsep.join([*map(str, path_dirs), os.environ["PATH"]])}
     subprocess.run(["sh", script, *args], cwd=folder, env=env, check=True, capture_output=True)
 
 
 def test_install_puts_the_scripts_where_a_manual_install_does(tmp_path):
     root = tmp_path / "us"
     hook(unpack(tmp_path, "v1"), "install.sh", root)
-    for name in ("common.sh", "loop.sh", "config.sh"):
+    for name in ("common.sh", "loop.sh", "autostart.sh", "config.sh"):
         assert (root / "inkdoor" / name).is_file()
     for name in ("inkdoor-start.sh", "inkdoor-test.sh", "inkdoor-kpm.sh"):
         assert (root / "documents" / name).read_bytes() == (FOLDER / "documents" / name).read_bytes()
@@ -96,6 +99,49 @@ def test_upgrade_keeps_the_kindle_settings_and_follows_the_server(tmp_path):
     assert f'URL="{new_url}"' in text and "INTERVAL=600" in text and 'LANGUAGE="pt-BR"' in text
     assert "\r" not in text and URL not in text
     assert (root / "documents" / "book.azw3").read_text() == "a book"
+
+
+def installed_job(tmp_path):
+    """The upstart job loop.sh would have installed, next to tmp_path/us."""
+    job = tmp_path / "etc" / "upstart" / "inkdoor.conf"
+    job.parent.mkdir(parents=True)
+    job.write_text("start on started lab126_gui\n")
+    return job
+
+
+def test_upgrade_keeps_the_autostart(tmp_path):
+    root, job = tmp_path / "us", installed_job(tmp_path)
+    hook(unpack(tmp_path, "v1"), "uninstall.sh", root, "upgrade")
+    assert job.is_file()
+
+
+def test_uninstall_removes_the_autostart(tmp_path):
+    root, job = tmp_path / "us", installed_job(tmp_path)
+    (job.parent / "other.conf").write_text("an upstart job of the Kindle\n")
+    folder = unpack(tmp_path, "v1")
+    hook(folder, "install.sh", root)
+    hook(folder, "uninstall.sh", root)
+    assert sorted(p.name for p in job.parent.iterdir()) == ["other.conf"]
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="root can write to a read-only folder")
+def test_uninstall_makes_the_system_partition_writable_to_remove_the_autostart(tmp_path):
+    root, job = tmp_path / "us", installed_job(tmp_path)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "mntroot").write_text(
+        f'#!/bin/sh\necho "$1" >> "{tmp_path}/mntroot"\n'
+        f'[ "$1" = rw ] && chmod u+w "{job.parent}"; [ "$1" = ro ] && chmod u-w "{job.parent}"\n'
+        "exit 0\n")
+    (bin_dir / "mntroot").chmod(0o755)
+    job.parent.chmod(0o555)
+    try:
+        hook(unpack(tmp_path, "v1"), "uninstall.sh", root, path_dirs=[bin_dir])
+        assert not job.exists()
+        assert (tmp_path / "mntroot").read_text().split() == ["rw", "ro"]
+    finally:
+        job.parent.chmod(0o755)
 
 
 def test_uninstall_removes_inkdoor_and_nothing_else(tmp_path):

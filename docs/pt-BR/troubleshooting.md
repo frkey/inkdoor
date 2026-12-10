@@ -61,12 +61,26 @@ As mensagens do Kindle não têm acento: a fonte de tela do aparelho não tem es
   se o Kindle parar de responder, ou se o painel travar por cinco minutos além do intervalo de
   atualização, o Kindle reinicia sozinho (no Paperwhite 4, uns 2 minutos depois), o que tira o
   status antigo da porta. O log passa a ter `watchdog: on (/dev/watchdog0)` a cada início e,
-  quando o Kindle ainda consegue gravar, uma linha `watchdog:` logo antes do reinício. Se a porta
-  não voltar depois do reinício, toque em **inkdoor - start display**.
-- **Voltar ao Kindle normal**: reinicie o aparelho (segure o botão liga/desliga). O painel não
-  volta sozinho. A partir dos scripts do Kindle 1.3.3, parar o painel de qualquer outro jeito
-  (matar o `loop.sh` por um terminal) faz o Kindle reiniciar sozinho alguns minutos depois, pelo
-  watchdog.
+  quando o Kindle ainda consegue gravar, uma linha `watchdog:` logo antes do reinício. A partir dos
+  scripts do Kindle 1.3.4, o painel também começa de novo sozinho uns dois minutos depois de
+  qualquer reinício. Se a porta não voltar depois do reinício, toque em
+  **inkdoor - start display**.
+- **A porta não voltou depois de reiniciar**: procure linhas `autostart:` em `inkdoor/log.txt`.
+  `autostart: installed /etc/upstart/inkdoor.conf` aparece uma vez, quando o painel começa pela
+  primeira vez com os scripts do Kindle 1.3.4. Depois de um reinício,
+  `autostart: the display was on before the restart` é seguida de
+  `autostart: starting the display`, ou de `autostart: the power button was pressed`, quando
+  alguém apertou o botão liga/desliga (ou uma capa fechou) durante os dois minutos. Sem nenhuma
+  linha `autostart:` depois do reinício, a tarefa de inicialização sumiu (uma atualização de
+  software do Kindle a remove): toque em **inkdoor - start display**, que a coloca de volta.
+  `autostart: could not install` quer dizer que não deu para gravar no sistema do Kindle.
+- **Voltar ao Kindle normal**: reinicie o aparelho (segure o botão liga/desliga). A partir dos
+  scripts do Kindle 1.3.4, o painel começa de novo sozinho depois de reiniciar: quando a tela
+  inicial mostrar "aperte o botao liga/desliga para usar o Kindle", aperte o botão liga/desliga
+  uma vez, e o Kindle fica normal, também nos próximos reinícios, até você tocar de novo em
+  **inkdoor - start display**. Ou apague o `inkdoor/display-on` pelo USB antes de reiniciar. A
+  partir dos scripts do Kindle 1.3.3, parar o painel de qualquer outro jeito (matar o `loop.sh`
+  por um terminal) faz o Kindle reiniciar sozinho alguns minutos depois, pelo watchdog.
 
 ## Resultados do Testar link e do inkdoor check
 

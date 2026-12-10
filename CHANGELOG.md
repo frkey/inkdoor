@@ -9,6 +9,15 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+### Added
+
+- After a restart, the Kindle shows the door again by itself when the display was on before: it
+  keeps its home screen for about two minutes, with a note, and then starts the display. Pressing
+  the power button during those two minutes keeps the normal Kindle, after later restarts too. The
+  display installs a small startup job in the Kindle's system for this, which uninstalling
+  inkdoor removes. Needs the Kindle scripts 1.3.4.
+  ([#153](https://github.com/frkey/inkdoor/issues/153))
+
 ## [1.3.8] - 2026-12-09
 
 A Kindle fix: a Kindle that hangs under the display restarts by itself through its hardware

@@ -89,6 +89,7 @@ Kindle/
 │   ├── inkdoor-test.sh        ← de kindle/documents/
 │   └── inkdoor-kpm.sh         ← de kindle/documents/ (opcional, para atualizar pelo KPM)
 └── inkdoor/                   ← a pasta kindle/inkdoor/ inteira
+    ├── autostart.sh
     ├── common.sh
     ├── config.sh
     └── loop.sh
@@ -114,8 +115,19 @@ Ejete o Kindle. Na biblioteca aparecem:
 - **inkdoor - start display**: desliga a interface do Kindle e passa a mostrar a agenda.
 - **inkdoor - connect KPM**: só precisa uma vez, para as [atualizações pelo KPM](#atualizações-pelo-kpm-opcional).
 
-**Para voltar ao Kindle normal, reinicie o aparelho** (segure o botão liga/desliga). O painel
-não inicia sozinho depois de reiniciar.
+**Depois de reiniciar, a porta volta sozinha** (a partir dos scripts do Kindle 1.3.4). Se o painel
+estava ligado, o Kindle mostra primeiro a tela inicial por uns dois minutos, com um aviso no topo,
+e então o painel começa de novo. Para isso, o painel coloca uma pequena tarefa de inicialização no
+sistema do Kindle (`/etc/upstart/inkdoor.conf`) na primeira vez que começa, e o
+`;kpm uninstall inkdoor` a remove. Uma atualização de software do Kindle também a remove, e o
+próximo **inkdoor - start display** a coloca de volta.
+
+**Para voltar ao Kindle normal, reinicie o aparelho** (segure o botão liga/desliga). Quando a tela
+inicial mostrar "aperte o botao liga/desliga para usar o Kindle", aperte o botão liga/desliga uma
+vez: o Kindle vai para a proteção de tela, e o próximo toque no botão o acorda como um Kindle
+normal. Os próximos reinícios também mantêm o Kindle normal, até você tocar de novo em
+**inkdoor - start display**. Você também pode apagar o `inkdoor/display-on` com o Kindle ligado no
+USB e depois reiniciá-lo.
 
 ## Dicas
 

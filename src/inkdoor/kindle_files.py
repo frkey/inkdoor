@@ -18,15 +18,15 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-SCRIPTS = ("inkdoor/common.sh", "inkdoor/loop.sh", "inkdoor/config.sh",
+SCRIPTS = ("inkdoor/common.sh", "inkdoor/loop.sh", "inkdoor/autostart.sh", "inkdoor/config.sh",
            "documents/inkdoor-start.sh", "documents/inkdoor-test.sh", "documents/inkdoor-kpm.sh")
 KPM_HOOKS = ("kpm/install.sh", "kpm/uninstall.sh")
 
 # Version of the Kindle side, as KPM sees it: ";kpm upgrade" only installs a higher version, so
 # bump it whenever a file in SCRIPTS or KPM_HOOKS changes. A test compares SCRIPTS_SHA256 with
 # the files and fails until both are updated.
-KINDLE_VERSION = (1, 3, 3)
-SCRIPTS_SHA256 = "daf855fc50d950a71add6bfede5765f1800a4030a408abf02dba11070d8cfa25"
+KINDLE_VERSION = (1, 3, 4)
+SCRIPTS_SHA256 = "9db768c96ca8c344759e680582f45c3dbd188af14d5f0b48735acc246bcba390"
 PACKAGE_ID = "inkdoor"
 _STAMP = (2026, 1, 1, 0, 0, 0)            # fixed timestamps: the same files make the same archive
 _MTIME = int(dt.datetime(*_STAMP, tzinfo=dt.timezone.utc).timestamp())

@@ -1616,7 +1616,8 @@ def test_kindle_zip_has_the_scripts_with_this_server_filled_in(logged):
     assert r.headers["Cache-Control"] == "no-store"
     archive = kindle_zip(r)
     assert sorted(archive.namelist()) == [
-        "README.txt", "inkdoor/common.sh", "inkdoor/config.sh", "inkdoor/loop.sh",
+        "README.txt", "inkdoor/autostart.sh", "inkdoor/common.sh", "inkdoor/config.sh",
+        "inkdoor/loop.sh",
         "scriptlets/inkdoor-kpm.sh", "scriptlets/inkdoor-start.sh", "scriptlets/inkdoor-test.sh"]
     folder = kindle_files.find_dir()
     for name in ("inkdoor/common.sh", "inkdoor/loop.sh"):
