@@ -9,6 +9,13 @@ It is shown next to each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Starting the Kindle display again after its loop died without a restart no longer stops an
+  unrelated process that the system gave one of the old loop's process IDs, and no longer refuses
+  to start because of such a process. Needs the Kindle scripts 1.3.4.
+  ([#163](https://github.com/frkey/inkdoor/issues/163))
+
 ## [1.3.8] - 2026-12-09
 
 A Kindle fix: a Kindle that hangs under the display restarts by itself through its hardware

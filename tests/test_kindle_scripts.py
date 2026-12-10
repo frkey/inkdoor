@@ -3,6 +3,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -451,6 +452,54 @@ def dead_pid():
     return process.pid
 
 
+def inkdoor_process(tmp_path):
+    """A process whose command line names a script in the inkdoor folder, as a helper's does."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                             str(tmp_path / "inkdoor" / "loop.sh")])
+
+
+@pytest.fixture
+def other():
+    """An unrelated process, as one that got the PID of an inkdoor process that ended."""
+    process = subprocess.Popen([shutil.which("sleep"), "30"])
+    yield process
+    process.kill()
+    process.wait()
+
+
+# on a computer without /proc, inkdoor_pid can only tell whether a PID is alive
+needs_proc = pytest.mark.skipif(not os.path.isdir("/proc/self"),
+                                reason="needs /proc, as on the Kindle")
+
+
+def test_take_lock_keeps_the_lock_of_a_running_loop(tmp_path):
+    (tmp_path / "inkdoor.lock").mkdir()
+    loop = inkdoor_process(tmp_path)
+    try:
+        (tmp_path / "inkdoor.lock" / "pid").write_text(f"{loop.pid}\n")
+        assert run(tmp_path, "take_lock && echo taken; is_running && echo running") == "running"
+    finally:
+        loop.kill()
+        loop.wait()
+
+
+@pytest.mark.parametrize("owner", ["dead", "this shell"])
+def test_take_lock_takes_over_the_lock_of_a_loop_that_died(tmp_path, owner):
+    (tmp_path / "inkdoor.lock").mkdir()
+    pid = dead_pid() if owner == "dead" else "$$"
+    out = run(tmp_path, f'echo {pid} > "$LOCKDIR/pid"; is_running && echo running; '
+                        'take_lock && echo taken; cat "$LOCKDIR/pid"; echo $$').splitlines()
+    assert out[0] == "taken" and out[1] == out[2]
+
+
+@needs_proc
+def test_take_lock_takes_over_a_lock_whose_pid_now_belongs_to_another_process(tmp_path, other):
+    (tmp_path / "inkdoor.lock").mkdir()
+    (tmp_path / "inkdoor.lock" / "pid").write_text(f"{other.pid}\n")
+    assert run(tmp_path, "is_running && echo running; take_lock && echo taken") == "taken"
+    assert other.poll() is None
+
+
 PRESSED = "power: pressed the power button (exit 0), state=active"
 PRESS = "-i com.lab126.powerd powerButton 1"
 
@@ -557,13 +606,27 @@ def test_power_watch_start_restarts_a_watcher_that_stopped(tmp_path, watch):
 
 def test_power_watch_start_replaces_the_watcher_of_a_loop_that_died(tmp_path, watch):
     (tmp_path / "inkdoor.lock").mkdir()
-    old = subprocess.Popen([shutil.which("sleep"), "30"])
+    old = inkdoor_process(tmp_path)
     (tmp_path / "inkdoor.lock" / "watch").write_text(f"{old.pid} {dead_pid()}\n")
     shell = run(tmp_path, "power_watch_start; echo $$", path_dirs=[watch])
     assert old.wait(timeout=5) is not None
     wait_for(lambda: lines(tmp_path / "waits"))
     watcher, owner = lines(tmp_path / "inkdoor.lock" / "watch")[0].split()
     assert owner == shell and watcher != str(old.pid)
+
+
+@needs_proc
+@pytest.mark.parametrize("owner", ["dead loop", "this loop"])
+def test_power_watch_start_leaves_a_reused_pid_alone(tmp_path, watch, other, owner):
+    (tmp_path / "inkdoor.lock").mkdir()
+    loop = dead_pid() if owner == "dead loop" else "$$"
+    shell = run(tmp_path, f'echo "{other.pid} {loop}" > "$WATCH"; power_watch_start; echo $$',
+                path_dirs=[watch])
+    wait_for(lambda: lines(tmp_path / "waits"))       # the watcher it named is gone: a new one
+    watcher, owner = lines(tmp_path / "inkdoor.lock" / "watch")[0].split()
+    assert owner == shell and watcher != str(other.pid)
+    time.sleep(0.3)
+    assert other.poll() is None
 
 
 def test_power_watch_start_only_runs_under_the_display(tmp_path, watch):
@@ -673,7 +736,7 @@ def test_keep_awake_starts_the_watchdog(tmp_path, dog):
 
 
 def test_watchdog_start_replaces_the_feeder_of_a_loop_that_died(tmp_path, dog):
-    old = subprocess.Popen([shutil.which("sleep"), "30"])
+    old = inkdoor_process(tmp_path)
     (tmp_path / "inkdoor.lock" / "watchdog").write_text(f"{old.pid} {dead_pid()}\n")
     shell = run(tmp_path, "watchdog_start; echo $$", interval=STILL, path_dirs=[dog],
                 watchdog="/dev/null")
@@ -682,6 +745,18 @@ def test_watchdog_start_replaces_the_feeder_of_a_loop_that_died(tmp_path, dog):
     assert owner == shell and feeder != str(old.pid)
     wait_for(lambda: STOPPED in log_lines(tmp_path))
     assert dog_lines(tmp_path) == ["watchdog: on (/dev/null)", STOPPED]
+
+
+@needs_proc
+@pytest.mark.parametrize("owner", ["dead loop", "this loop"])
+def test_watchdog_start_leaves_a_reused_pid_alone(tmp_path, dog, other, owner):
+    loop = dead_pid() if owner == "dead loop" else "$$"
+    shell = run(tmp_path, f'echo "{other.pid} {loop}" > "$DOG"; watchdog_start; echo $$',
+                interval=STILL, path_dirs=[dog], watchdog="/dev/null")
+    feeder, owner = lines(tmp_path / "inkdoor.lock" / "watchdog")[0].split()
+    assert owner == shell and feeder != str(other.pid)
+    wait_for(lambda: STOPPED in log_lines(tmp_path))  # the feeder it named is gone: a new one
+    assert other.poll() is None
 
 
 def test_watchdog_start_only_runs_under_the_display(tmp_path, dog):
