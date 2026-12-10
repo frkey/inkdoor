@@ -1,9 +1,12 @@
 #!/bin/sh
 # Main loop: stops the Kindle UI and keeps the screen updated.
-# To get the normal Kindle back, restart it (hold the power button).
+# To get the normal Kindle back, restart it (hold the power button) and press the power button
+# once while the note at the top of the screen says the door comes back.
 . /mnt/us/inkdoor/common.sh
 take_lock || exit 0
 log "display started ($URL every ${INTERVAL}s)"
+touch "$DISPLAY_ON" 2>/dev/null   # a restart shows the door again
+autostart_install           # the upstart job that does it
 
 lipc-set-prop com.lab126.powerd preventScreenSaver 1
 sleep 2

@@ -58,12 +58,24 @@ The door never says **Free** without knowing: whenever it cannot tell, it says *
   stops responding, or the display gets stuck for five minutes beyond its update interval, the
   Kindle restarts by itself (on a Paperwhite 4, about 2 minutes later), which takes the old status
   off the door. The log then has `watchdog: on (/dev/watchdog0)` after each start, and, when the
-  Kindle could still write it, a `watchdog:` line just before the restart. If the door does not
-  come back after the restart, tap **inkdoor - start display**.
-- **Back to the normal Kindle**: restart it (hold the power button). The display does not start
-  again on its own. From the Kindle scripts 1.3.3, stopping the display any other way (killing
-  `loop.sh` from a terminal) makes the Kindle restart by itself a few minutes later, through the
-  watchdog.
+  Kindle could still write it, a `watchdog:` line just before the restart. From the Kindle scripts
+  1.3.4, the display also starts again by itself about two minutes after any restart. If the door
+  does not come back after the restart, tap **inkdoor - start display**.
+- **The door did not come back after a restart**: look for `autostart:` lines in
+  `inkdoor/log.txt`. `autostart: installed /etc/upstart/inkdoor.conf` comes once, when the display
+  first starts with the Kindle scripts 1.3.4. After a restart, `autostart: the display was on before
+  the restart` is followed by `autostart: starting the display`, or by
+  `autostart: the power button was pressed`, when someone pressed the power button (or a cover
+  closed) during the two minutes. With no `autostart:` line after the restart, the startup job is
+  missing (a Kindle software update removes it): tap **inkdoor - start display**, which puts it
+  back. `autostart: could not install` means the Kindle's system could not be written to.
+- **Back to the normal Kindle**: restart it (hold the power button). From the Kindle scripts 1.3.4,
+  the display starts again by itself after a restart: when the home screen shows "press the power
+  button to keep the Kindle", press the power button once, and the Kindle stays normal, after later
+  restarts too, until you tap **inkdoor - start display** again. Or delete `inkdoor/display-on`
+  over USB before restarting. From the Kindle scripts 1.3.3, stopping the display any other way
+  (killing `loop.sh` from a terminal) makes the Kindle restart by itself a few minutes later,
+  through the watchdog.
 
 ## Test link and inkdoor check results
 

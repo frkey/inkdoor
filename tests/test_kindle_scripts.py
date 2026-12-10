@@ -3,6 +3,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 FOLDER = os.path.join(os.path.dirname(__file__), "..", "kindle", "inkdoor")
 
 
-def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None):
+def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None, language="en-US"):
     """Sources common.sh with its Kindle folders moved into tmp_path, then runs ``script``.
 
     The watchdog device becomes ``watchdog``, or tmp_path/watchdog0 (not a device) by default.
@@ -19,11 +20,13 @@ def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None):
     home.mkdir(exist_ok=True)
     with open(os.path.join(FOLDER, "config.sh")) as f:
         config = f.read().replace("INTERVAL=300", f"INTERVAL={interval}")
+        config = config.replace('LANGUAGE="en-US"', f'LANGUAGE="{language}"')
     (home / "config.sh").write_text(config)
     with open(os.path.join(FOLDER, "common.sh")) as f:
         # /tmp first: tmp_path itself is under /tmp on Linux, and must not be replaced again
         common = f.read().replace("/tmp/", f"{tmp_path}/").replace("/mnt/us/inkdoor", str(home))
         common = common.replace("/sys/", f"{tmp_path}/sys/")
+        common = common.replace("/etc/upstart/", f"{tmp_path}/etc/upstart/")
         common = common.replace("/dev/watchdog0", watchdog or f"{tmp_path}/watchdog0")
     (home / "common.sh").write_text(common)
     # LC_ALL=C as on the Kindle: a UTF-8 locale makes some greps skip the PNG's binary header
@@ -704,3 +707,247 @@ def test_watchdog_start_needs_a_device(tmp_path, dog, kind):
         assert device.read_text() == ""
     else:
         assert not device.exists()
+
+
+# --- the display after a restart: autostart, autostart_install ----------------------------------
+
+# a sleep that takes a moment, so a stand-in lipc-wait-event running beside it gets its turn
+SLOW_SLEEP = """#!/bin/sh
+echo "$*" >> "{root}/sleeps"
+# on the call named in tmp_path/start-at, the display starts (tmp_path/loop-pid holds its PID)
+if [ "$(wc -l < "{root}/sleeps")" -eq "$(cat "{root}/start-at" 2>/dev/null || echo 0)" ]; then
+  mkdir -p "{root}/inkdoor.lock" && cp "{root}/loop-pid" "{root}/inkdoor.lock/pid"
+fi
+exec "{sleep}" 0.05
+"""
+FAKE_LOOP = """#!/bin/sh
+echo "$$ $*" >> "{root}/started"
+"""
+FAKE_MNTROOT = """#!/bin/sh
+echo "$*" >> "{root}/mntroot"
+case "$1" in
+  rw) chmod u+w "{root}/etc/upstart" ;;
+  ro) chmod u-w "{root}/etc/upstart" ;;
+esac
+"""
+WAITING = ("autostart: the display was on before the restart; it starts in 120s unless the power "
+           "button is pressed")
+STARTING = "autostart: starting the display"
+# as root, a folder without write permission is still writable, so it cannot stand for the
+# read-only system partition
+not_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                              reason="root can write to a read-only folder")
+
+
+@pytest.fixture
+def boot(tmp_path, powerd):
+    """A Kindle just restarted with the display on: powerd, lipc-wait-event, eips and a stand-in
+    loop.sh that records each start in tmp_path/started."""
+    for name, body in (("lipc-wait-event", LIPC_WAIT), ("eips", FAKE_EIPS),
+                       ("sleep", SLOW_SLEEP)):
+        (powerd / name).write_text(body.format(root=tmp_path, sleep=shutil.which("sleep")))
+        (powerd / name).chmod(0o755)
+    home = tmp_path / "inkdoor"
+    home.mkdir()
+    (home / "loop.sh").write_text(FAKE_LOOP.format(root=tmp_path))
+    (home / "display-on").write_text("")
+    return powerd
+
+
+def started(tmp_path):
+    wait_for(lambda: lines(tmp_path / "started"))
+    time.sleep(0.2)
+    return lines(tmp_path / "started")
+
+
+def test_autostart_starts_the_display_after_the_wait(tmp_path, boot):
+    run(tmp_path, "autostart", path_dirs=[boot])
+    assert len(started(tmp_path)) == 1
+    # 120 s in steps of 5, counted rather than read from the clock
+    assert lines(tmp_path / "sleeps") == ["5"] * 24
+    assert log_lines(tmp_path) == [WAITING, STARTING]
+    assert lines(tmp_path / "waits") == ["-s 120 com.lab126.powerd goingToScreenSaver"]
+    assert (tmp_path / "inkdoor" / "display-on").exists()       # the next restart does it again
+
+
+@pytest.mark.parametrize("language, first, second", [
+    ("en-US", "inkdoor shows the door in 90 s ", "press the power button to keep the Kindle"),
+    ("pt-BR", "o inkdoor mostra a porta em 90 s ", "aperte o botao liga/desliga para usar o Kindle"),
+])
+def test_autostart_says_how_to_keep_the_kindle(tmp_path, boot, language, first, second):
+    run(tmp_path, "autostart", path_dirs=[boot], language=language)
+    notes = lines(tmp_path / "eips")
+    # from 30 s on, once the home screen is up, and again every 15 s in case it was drawn over
+    assert notes[:2] == [f"1 1 {first}", f"1 2 {second}"]
+    assert [note.split(" s ")[0].rsplit(" ", 1)[1] for note in notes[::2]] == [
+        "90", "75", "60", "45", "30", "15"]
+
+
+def test_autostart_keeps_the_kindle_after_a_press_of_the_power_button(tmp_path, boot):
+    (tmp_path / "events").write_text("goingToScreenSaver 2\n")
+    run(tmp_path, "autostart", path_dirs=[boot])
+    time.sleep(0.3)
+    assert not (tmp_path / "started").exists()
+    assert len(lines(tmp_path / "sleeps")) < 24
+    assert log_lines(tmp_path) == [
+        WAITING, "autostart: the power button was pressed (state=active), the normal Kindle stays"]
+    assert not (tmp_path / "inkdoor" / "display-on").exists()   # later restarts keep it too
+
+
+@pytest.mark.parametrize("state", ["screenSaver", "readyToSuspend", "suspended"])
+def test_autostart_keeps_the_kindle_when_powerd_went_to_sleep(tmp_path, boot, state):
+    (boot / "lipc-wait-event").unlink()
+    (tmp_path / "powerd" / "state").write_text(f"{state}\n")
+    run(tmp_path, "autostart", path_dirs=[boot])
+    time.sleep(0.3)
+    assert not (tmp_path / "started").exists()
+    assert log_lines(tmp_path)[-1] == (
+        f"autostart: the power button was pressed (state={state}), the normal Kindle stays")
+    assert not (tmp_path / "inkdoor" / "display-on").exists()
+
+
+@pytest.mark.parametrize("event, state", [
+    ("", None),                     # a state that cannot be read is no press
+    ("timeout\n", "active"),
+    ("outOfScreenSaver 1\n", "active"),
+    ("", "booting"),                # nor is a state that is not a sleep state
+])
+def test_autostart_starts_without_a_press(tmp_path, boot, event, state):
+    (tmp_path / "events").write_text(event)
+    if state is None:
+        (tmp_path / "powerd" / "state").unlink()
+    else:
+        (tmp_path / "powerd" / "state").write_text(f"{state}\n")
+    run(tmp_path, "autostart", path_dirs=[boot])
+    assert len(started(tmp_path)) == 1
+    assert log_lines(tmp_path)[-1] == STARTING
+
+
+def test_autostart_steps_aside_when_the_display_is_started_during_the_wait(tmp_path, boot):
+    loop = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                             str(tmp_path / "inkdoor" / "loop.sh")])
+    try:
+        (tmp_path / "loop-pid").write_text(f"{loop.pid}\n")
+        (tmp_path / "start-at").write_text("7\n")            # tapped 35 s after the job started
+        run(tmp_path, "autostart", path_dirs=[boot])
+        time.sleep(0.3)
+        assert len(lines(tmp_path / "sleeps")) == 7
+        assert lines(tmp_path / "eips") == [               # one note, never drawn over the door
+            "1 1 inkdoor shows the door in 90 s ", "1 2 press the power button to keep the Kindle"]
+        assert not (tmp_path / "started").exists() and log_lines(tmp_path) == [WAITING]
+    finally:
+        loop.kill()
+        loop.wait()
+
+
+def test_autostart_does_nothing_when_the_display_was_off(tmp_path, boot):
+    (tmp_path / "inkdoor" / "display-on").unlink()
+    assert run(tmp_path, "autostart && echo ok", path_dirs=[boot]) == "ok"
+    assert log_lines(tmp_path) == [] and not (tmp_path / "inkdoor.autostart").exists()
+
+
+def test_autostart_acts_once_per_boot(tmp_path, boot):
+    (tmp_path / "inkdoor.autostart").mkdir()
+    assert run(tmp_path, "autostart && echo ok", path_dirs=[boot]) == "ok"
+    assert log_lines(tmp_path) == [] and not (tmp_path / "sleeps").exists()
+
+
+def test_start_display_starts_the_loop_once(tmp_path, boot):
+    run(tmp_path, "start_display", path_dirs=[boot])
+    assert len(started(tmp_path)) == 1
+    loop = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                             str(tmp_path / "inkdoor" / "loop.sh")])
+    try:
+        (tmp_path / "inkdoor.lock").mkdir()
+        (tmp_path / "inkdoor.lock" / "pid").write_text(f"{loop.pid}\n")
+        run(tmp_path, "start_display", path_dirs=[boot])
+        time.sleep(0.3)
+        assert len(lines(tmp_path / "started")) == 1
+    finally:
+        loop.kill()
+        loop.wait()
+
+
+@pytest.fixture
+def upstart(tmp_path, powerd):
+    """A stand-in /etc/upstart in tmp_path, and a mntroot that makes it writable or read-only."""
+    (tmp_path / "etc" / "upstart").mkdir(parents=True)
+    (powerd / "mntroot").write_text(FAKE_MNTROOT.format(root=tmp_path))
+    (powerd / "mntroot").chmod(0o755)
+    yield powerd
+    (tmp_path / "etc" / "upstart").chmod(0o755)
+
+
+def job(tmp_path):
+    return tmp_path / "etc" / "upstart" / "inkdoor.conf"
+
+
+def test_autostart_install_puts_the_job_in_upstart(tmp_path, upstart):
+    run(tmp_path, "autostart_install; autostart_install", path_dirs=[upstart])
+    text = job(tmp_path).read_text()
+    assert "\nstart on started lab126_gui\ntask\nscript\n" in text
+    assert f"/bin/sh {tmp_path}/inkdoor/autostart.sh >/dev/null" in text
+    assert text == run(tmp_path, "autostart_job") + "\n"
+    assert log_lines(tmp_path) == [f"autostart: installed {job(tmp_path)}"]   # once
+    assert not (tmp_path / "mntroot").exists()          # the folder was writable already
+
+
+@not_root
+def test_autostart_install_makes_the_system_partition_writable_for_the_copy(tmp_path, upstart):
+    (tmp_path / "etc" / "upstart").chmod(0o555)
+    run(tmp_path, "autostart_install", path_dirs=[upstart])
+    assert job(tmp_path).is_file()
+    assert lines(tmp_path / "mntroot") == ["rw", "ro"]
+    assert not os.access(tmp_path / "etc" / "upstart", os.W_OK)    # read-only again
+
+
+def test_autostart_install_replaces_an_older_job(tmp_path, upstart):
+    job(tmp_path).write_text("start on started lab126_gui\nexec true\n")
+    run(tmp_path, "autostart_install", path_dirs=[upstart])
+    assert job(tmp_path).read_text() == run(tmp_path, "autostart_job") + "\n"
+
+
+@not_root
+def test_autostart_install_logs_a_job_it_could_not_install(tmp_path, upstart):
+    (upstart / "mntroot").unlink()
+    (tmp_path / "etc" / "upstart").chmod(0o555)
+    assert run(tmp_path, "autostart_install && echo ok", path_dirs=[upstart]) == "ok"
+    assert not job(tmp_path).exists() and list((tmp_path / "etc" / "upstart").iterdir()) == []
+    assert log_lines(tmp_path) == [
+        f"autostart: could not install {job(tmp_path)}, the display will not start after a restart"]
+
+
+def test_autostart_install_without_upstart_does_nothing(tmp_path, powerd):
+    assert run(tmp_path, "autostart_install && echo ok", path_dirs=[powerd]) == "ok"
+    assert log_lines(tmp_path) == []
+
+
+def test_the_job_starts_autostart_in_the_background(tmp_path):
+    text = run(tmp_path, "autostart_job")
+    body = text[text.index("\nscript\n") + 8:text.index("\nend script")]
+    home = tmp_path / "inkdoor"
+    # upstart runs the script with sh -e; the boot must not wait for autostart.sh
+    assert subprocess.run(["sh", "-e", "-c", body], timeout=5).returncode == 0   # not there yet
+    (home / "autostart.sh").write_text(f'sleep 3; echo ran > "{tmp_path}/ran"\n')
+    began = time.monotonic()
+    subprocess.run(["sh", "-e", "-c", body], timeout=5, check=True)
+    assert time.monotonic() - began < 2.5
+    wait_for(lambda: (tmp_path / "ran").exists(), seconds=10)
+
+
+def test_the_loop_turns_on_the_autostart_when_it_starts():
+    with open(os.path.join(FOLDER, "loop.sh")) as f:
+        lines = [line.strip() for line in f]
+    position = {name: next(i for i, line in enumerate(lines) if line.startswith(name))
+                for name in ("take_lock", 'touch "$DISPLAY_ON"', "autostart_install",
+                             "stop lab126_gui")}
+    assert (position["take_lock"] < position['touch "$DISPLAY_ON"'] <
+            position["autostart_install"] < position["stop lab126_gui"])
+
+
+def test_the_boot_script_and_the_scriptlet_share_start_display():
+    with open(os.path.join(FOLDER, "autostart.sh")) as f:
+        boot = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    assert boot[-2:] == [". /mnt/us/inkdoor/common.sh", "autostart"]
+    with open(os.path.join(FOLDER, "..", "documents", "inkdoor-start.sh")) as f:
+        assert "\nstart_display" in f.read()
