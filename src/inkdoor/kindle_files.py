@@ -25,8 +25,8 @@ KPM_HOOKS = ("kpm/install.sh", "kpm/uninstall.sh")
 # Version of the Kindle side, as KPM sees it: ";kpm upgrade" only installs a higher version, so
 # bump it whenever a file in SCRIPTS or KPM_HOOKS changes. A test compares SCRIPTS_SHA256 with
 # the files and fails until both are updated.
-KINDLE_VERSION = (1, 3, 3)
-SCRIPTS_SHA256 = "daf855fc50d950a71add6bfede5765f1800a4030a408abf02dba11070d8cfa25"
+KINDLE_VERSION = (1, 3, 4)
+SCRIPTS_SHA256 = "f17237c28ca76ef7d9a0a19cfd579fb2efbf67662dab982b45a9473ebefa1a26"
 PACKAGE_ID = "inkdoor"
 _STAMP = (2026, 1, 1, 0, 0, 0)            # fixed timestamps: the same files make the same archive
 _MTIME = int(dt.datetime(*_STAMP, tzinfo=dt.timezone.utc).timestamp())

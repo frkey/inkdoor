@@ -1,5 +1,6 @@
 """The Kindle's shell helpers (kindle/inkdoor/common.sh), run with sh on this computer."""
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -10,7 +11,7 @@ import pytest
 FOLDER = os.path.join(os.path.dirname(__file__), "..", "kindle", "inkdoor")
 
 
-def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None):
+def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None, language="en-US"):
     """Sources common.sh with its Kindle folders moved into tmp_path, then runs ``script``.
 
     The watchdog device becomes ``watchdog``, or tmp_path/watchdog0 (not a device) by default.
@@ -19,6 +20,7 @@ def run(tmp_path, script, interval=300, path_dirs=(), watchdog=None):
     home.mkdir(exist_ok=True)
     with open(os.path.join(FOLDER, "config.sh")) as f:
         config = f.read().replace("INTERVAL=300", f"INTERVAL={interval}")
+        config = config.replace('LANGUAGE="en-US"', f'LANGUAGE="{language}"')
     (home / "config.sh").write_text(config)
     with open(os.path.join(FOLDER, "common.sh")) as f:
         # /tmp first: tmp_path itself is under /tmp on Linux, and must not be replaced again
@@ -383,7 +385,26 @@ def test_the_loop_keeps_the_kindle_awake_on_every_pass():
     assert lines[end - 1] == 'sleep "$pause"'
     assert lines[end - 2].startswith("watchdog_beat")      # every pass counts, failed or not
     assert lines[end - 3].startswith("keep_awake")
-    assert lines[end - 4] == "fi"
+    assert lines[end - 4].startswith("battery_notice")  # after the image, which would cover it
+    assert lines[end - 5] == "fi"
+
+
+def kindle_messages():
+    """The MSG_* settings of each branch of common.sh's language switch, as {name: text}."""
+    with open(os.path.join(FOLDER, "common.sh")) as f:
+        text = f.read()
+    block = text[text.index('case "$LANGUAGE" in'):]
+    block = block[:block.index("\nesac\n")]
+    branches = re.split(r"^\s*(?:pt\*|\*)\)\s*$", block, flags=re.M)[1:]
+    return [dict(re.findall(r'^\s*(MSG_\w+)="([^"]*)"$', branch, flags=re.M))
+            for branch in branches]
+
+
+def test_the_kindle_messages_exist_in_both_languages_in_ascii():
+    pt, en = kindle_messages()
+    assert pt.keys() == en.keys() and "MSG_BATTERY_LOW" in en
+    # the Kindle's built-in screen font has no accents
+    assert all(text.isascii() for text in [*pt.values(), *en.values()])
 
 
 @pytest.mark.parametrize("helper", ["power_watch_start", "watchdog_start"])
@@ -393,6 +414,60 @@ def test_the_loop_starts_its_helpers_once_the_framework_is_stopped(helper):
     start = next(i for i, line in enumerate(lines) if line.startswith(helper))
     stop = next(i for i, line in enumerate(lines) if line.startswith("stop lab126_gui"))
     assert stop < start < lines.index("while true; do")
+
+
+# --- the battery notice: battery_notice ------------------------------------------------------
+
+@pytest.fixture
+def battery(tmp_path, powerd):
+    """powerd plus a stand-in eips that records what it draws in tmp_path/eips."""
+    (powerd / "eips").write_text(FAKE_EIPS.format(root=tmp_path))
+    (powerd / "eips").chmod(0o755)
+    return powerd
+
+
+def notices(tmp_path):
+    return lines(tmp_path / "eips")
+
+
+def on_battery(tmp_path, level, charging="0"):
+    (tmp_path / "powerd" / "battLevel").write_text(f"{level}\n")
+    (tmp_path / "powerd" / "isCharging").write_text(f"{charging}\n")
+
+
+@pytest.mark.parametrize("language, text", [
+    ("en-US", "battery low: charge the Kindle (49%)"),
+    ("pt-BR", "bateria fraca: carregue o Kindle (49%)"),
+])
+def test_battery_notice_shows_below_half_while_not_charging(tmp_path, battery, language, text):
+    on_battery(tmp_path, 49)
+    run(tmp_path, "battery_notice", path_dirs=[battery], language=language)
+    assert notices(tmp_path) == [f"1 2 {text}"]     # below the connection notice, on row 1
+
+
+@pytest.mark.parametrize("level, charging", [
+    ("50", "0"),          # not below the limit yet
+    ("100", "0"),
+    ("10", "1"),          # charging: it is coming back
+    ("10", "?"),          # a charging state that cannot be read
+    ("abc", "0"),         # a level that cannot be read
+])
+def test_battery_notice_stays_away_otherwise(tmp_path, battery, level, charging):
+    on_battery(tmp_path, level, charging)
+    assert run(tmp_path, "battery_notice && echo ok", path_dirs=[battery]) == "ok"
+    assert notices(tmp_path) == []
+
+
+def test_battery_notice_without_lipc_shows_nothing(tmp_path, battery):
+    (battery / "lipc-get-prop").unlink()
+    assert run(tmp_path, "battery_notice && echo ok", path_dirs=[battery]) == "ok"
+    assert notices(tmp_path) == []
+
+
+def test_battery_notice_keeps_the_loops_variables(tmp_path, battery):
+    on_battery(tmp_path, 20)
+    assert run(tmp_path, "count=4; failures=2; pause=60; battery_notice; "
+                         'echo "$count $failures $pause"', path_dirs=[battery]) == "4 2 60"
 
 
 # --- powerd's sleep events: power_watch -------------------------------------------------------
