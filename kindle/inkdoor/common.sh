@@ -77,7 +77,7 @@ take_lock() {
     echo $$ > "$LOCKDIR/pid"
     return 0
   fi
-  if kill -0 "$(cat "$LOCKDIR/pid" 2>/dev/null)" 2>/dev/null; then
+  if inkdoor_pid "$(cat "$LOCKDIR/pid" 2>/dev/null)"; then
     return 1
   fi
   echo $$ > "$LOCKDIR/pid"
@@ -85,7 +85,22 @@ take_lock() {
 }
 
 is_running() {
-  [ -d "$LOCKDIR" ] && kill -0 "$(cat "$LOCKDIR/pid" 2>/dev/null)" 2>/dev/null
+  [ -d "$LOCKDIR" ] && inkdoor_pid "$(cat "$LOCKDIR/pid" 2>/dev/null)"
+}
+
+# True when PID $1 is still one of inkdoor's own processes: alive, not this shell, and running a
+# script from $DIR (the loop runs loop.sh, and its helpers are subshells that keep its command
+# line). A loop that died without a reboot leaves its PIDs in /tmp, and the system may since have
+# given one to another process: that process is never killed, and what the PID stood for counts as
+# gone. Without /proc (only on a computer that runs the tests) kill -0 alone decides.
+inkdoor_pid() {
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$1" != "$$" ] || return 1
+  kill -0 "$1" 2>/dev/null || return 1
+  [ -d /proc/self ] || return 0
+  pid_command="$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null)"
+  case "$pid_command" in *"$DIR/"*) return 0 ;; esac
+  return 1
 }
 
 download() {
@@ -228,8 +243,7 @@ power_watch_start() {
   command -v lipc-wait-event >/dev/null 2>&1 || return 0
   power_running="$(cat "$WATCH" 2>/dev/null)"
   power_pid="${power_running%% *}"
-  case "$power_pid" in ''|*[!0-9]*) power_pid="" ;; esac
-  if [ -n "$power_pid" ] && kill -0 "$power_pid" 2>/dev/null; then
+  if inkdoor_pid "$power_pid"; then
     [ "${power_running#* }" = "$$" ] && return 0
     kill "$power_pid" 2>/dev/null
   fi
@@ -312,8 +326,7 @@ watchdog_start() {
   [ -c "$WATCHDOG" ] || return 0            # opening a missing node would create a plain file
   dog_running="$(cat "$DOG" 2>/dev/null)"
   dog_pid="${dog_running%% *}"
-  case "$dog_pid" in ''|*[!0-9]*) dog_pid="" ;; esac
-  if [ -n "$dog_pid" ] && kill -0 "$dog_pid" 2>/dev/null; then
+  if inkdoor_pid "$dog_pid"; then
     [ "${dog_running#* }" = "$$" ] && return 0
     kill "$dog_pid" 2>/dev/null
     dog_wait=0
